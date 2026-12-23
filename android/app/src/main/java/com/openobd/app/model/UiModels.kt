@@ -1,0 +1,66 @@
+package com.openobd.app.model
+
+enum class ConnectionStatus {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED_SIMULATOR,
+    CONNECTED_ADAPTER,
+    ERROR,
+}
+
+enum class SearchCategory(val label: String) {
+    ALL("All"),
+    SENSOR("Sensors"),
+    FAULT("Faults"),
+    SYMPTOM("Symptoms"),
+    CHECK("Checks"),
+}
+
+data class LiveSensorUi(
+    val pid: Int,
+    val shortName: String,
+    val plainName: String,
+    val value: Double,
+    val unit: String,
+    val history: List<Float> = emptyList(),
+    val isWarning: Boolean = false,
+)
+
+enum class DtcGroup(val label: String) {
+    ACTIVE("Active"),
+    PENDING("Pending"),
+    PERMANENT("Permanent"),
+}
+
+data class DtcUi(
+    val code: String,
+    val group: DtcGroup,
+    val title: String,
+    val explanation: String,
+    val likelyCauses: List<String>,
+    val relatedPids: List<Int>,
+    val isCritical: Boolean,
+)
+
+data class SmartFinderResult(
+    val id: String,
+    val category: SearchCategory,
+    val title: String,
+    val subtitle: String,
+    val matchReason: String,
+    val relatedPids: List<Int> = emptyList(),
+)
+
+data class GuidedCheckUi(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val relatedPids: List<Int>,
+)
+
+data class VehicleProfileUi(
+    val vin: String,
+    val label: String,
+    val adapterName: String,
+    val lastConnected: String,
+)

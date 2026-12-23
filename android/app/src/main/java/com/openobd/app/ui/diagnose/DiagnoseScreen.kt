@@ -1,0 +1,136 @@
+package com.openobd.app.ui.diagnose
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.openobd.app.core.ObdCoreBridge
+
+@Composable
+fun DiagnoseScreen(
+    bridge: ObdCoreBridge,
+    modifier: Modifier = Modifier,
+    onOpenFinder: () -> Unit,
+    onOpenLive: () -> Unit,
+) {
+    val dtcs by bridge.dtcs.collectAsState()
+    var confirmClear by remember { mutableStateOf(false) }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear Fault Codes?") },
+            text = {
+                Text(
+                    "Clearing codes turns off the Check Engine Light and resets emissions readiness monitors. Permanent codes stay until the ECU confirms the repair."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        bridge.clearActiveAndPendingDtcs()
+                        confirmClear = false
+                    },
+                ) {
+                    Text("Clear Codes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Diagnose",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenFinder) {
+                    Icon(Icons.Outlined.Search, contentDescription = "Smart Finder")
+                }
+                OutlinedButton(onClick = { confirmClear = true }) {
+                    Text("Clear")
+                }
+            }
+        }
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(dtcs, key = { "${it.group}-${it.code}" }) { dtc ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = dtc.code,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dtc.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                            )
+                            AssistChip(onClick = {}, label = { Text(dtc.group.label) })
+                        }
+                        Text(dtc.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(dtc.explanation, style = MaterialTheme.typography.bodySmall)
+                        if (dtc.likelyCauses.isNotEmpty()) {
+                            Text(
+                                text = "Likely causes: ${dtc.likelyCauses.joinToString(" · ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        if (dtc.relatedPids.isNotEmpty()) {
+                            TextButton(onClick = onOpenLive) {
+                                Text("Monitor Related Live Sensors →")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

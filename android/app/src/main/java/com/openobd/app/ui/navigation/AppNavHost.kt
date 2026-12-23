@@ -1,0 +1,96 @@
+package com.openobd.app.ui.navigation
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.ui.diagnose.DiagnoseScreen
+import com.openobd.app.ui.finder.SmartFinderScreen
+import com.openobd.app.ui.home.HomeScreen
+import com.openobd.app.ui.live.LiveDashboardScreen
+import com.openobd.app.ui.sessions.SessionsScreen
+
+private enum class AppTab(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Outlined.Home),
+    LIVE("Live", Icons.Outlined.Speed),
+    DIAGNOSE("Diagnose", Icons.Outlined.Build),
+    SESSIONS("Sessions", Icons.Outlined.Assessment),
+}
+
+@Composable
+fun AppNavHost(bridge: ObdCoreBridge) {
+    var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var showSmartFinder by remember { mutableStateOf(false) }
+
+    if (showSmartFinder) {
+        SmartFinderScreen(
+            bridge = bridge,
+            onClose = { showSmartFinder = false },
+            onSelectSensor = {
+                showSmartFinder = false
+                currentTab = AppTab.LIVE
+            },
+            onSelectFault = {
+                showSmartFinder = false
+                currentTab = AppTab.DIAGNOSE
+            },
+        )
+        return
+    }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                AppTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = currentTab == tab,
+                        onClick = { currentTab = tab },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        val mod = Modifier.padding(innerPadding)
+        when (currentTab) {
+            AppTab.HOME -> HomeScreen(
+                bridge = bridge,
+                modifier = mod,
+                onOpenFinder = { showSmartFinder = true },
+                onOpenLive = { currentTab = AppTab.LIVE },
+                onOpenDiagnose = { currentTab = AppTab.DIAGNOSE },
+            )
+            AppTab.LIVE -> LiveDashboardScreen(
+                bridge = bridge,
+                modifier = mod,
+                onOpenFinder = { showSmartFinder = true },
+            )
+            AppTab.DIAGNOSE -> DiagnoseScreen(
+                bridge = bridge,
+                modifier = mod,
+                onOpenFinder = { showSmartFinder = true },
+                onOpenLive = { currentTab = AppTab.LIVE },
+            )
+            AppTab.SESSIONS -> SessionsScreen(
+                bridge = bridge,
+                modifier = mod,
+            )
+        }
+    }
+}
