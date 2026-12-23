@@ -1,0 +1,22 @@
+[package]
+name = "obd-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+obd-protocol = { path = "../obd-protocol" }
+obd-elm327 = { path = "../obd-elm327" }
+obd-catalog = { path = "../obd-catalog" }
+obd-search = { path = "../obd-search" }
+obd-engine = { path = "../obd-engine" }
+obd-sim = { path = "../obd-sim" }
+uniffi = { version = "0.28", features = ["cli"] }
