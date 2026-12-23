@@ -1,0 +1,91 @@
+# OpenOBD Full App TODO Roadmap
+
+This roadmap tracks everything needed to take OpenOBD from the clean-room scaffold to a fast, field-tested production Android app.
+
+## Phase 0: Workspace, CI & Android-Rust FFI Toolchain
+- [x] Create Rust workspace with 7 clean crates (`obd-protocol`, `obd-elm327`, `obd-catalog`, `obd-search`, `obd-engine`, `obd-sim`, `obd-ffi`)
+- [x] Scaffold modern Kotlin + Material 3 Jetpack Compose Android app (`compileSdk 36`, `minSdk 26`, `ndk 27.1.12297006`)
+- [x] Add architecture docs and Windows PowerShell build scripts
+- [x] Run `scripts/setup-android-rust.ps1` to install Android Rust targets and `cargo-ndk`
+- [x] Enable `uniffi` crate in `core/obd-ffi/Cargo.toml` and generate Kotlin bindings automatically during build
+- [x] Generate Gradle wrapper (`gradlew` / `gradlew.bat`) in `android/`
+- [ ] Add GitHub Actions CI workflow: `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`, and Android debug build
+- [ ] Add `cargo-deny` / license audit config for clean MIT/Apache-2.0 dependency hygiene
+
+## Phase 1: Rust OBD-II Protocol & ELM327/STN Core
+- [x] Hex parser and response normalizer (strips whitespace, prompts, `SEARCHING...`, basic CAN headers)
+- [x] Mode `01` core PID decoders (Load, Coolant, STFT/LTFT B1, MAP, RPM, Speed, Timing, IAT, MAF, Throttle, Fuel Level, Baro, Module Voltage)
+- [x] Mode `03`/`07`/`0A` SAE J2012 DTC decoding (`P`/`C`/`B`/`U` families, skips `0x0000` padding)
+- [x] Mode `09` PID `02` VIN ASCII decoding
+- [x] Unit conversion helpers (Metric <-> Imperial)
+- [x] ELM327 AT command constants, init sequence, error classification, and Mode `01` batch builder
+- [ ] Full ISO-TP (ISO 15765-2) multi-frame reassembly with sequence-number checking (FF/CF/FC frames)
+- [ ] Supported-PID bitmask parsing (`0x00`, `0x20`, `0x40`, `0x60`, `0x80`, `0xA0`, `0xC0`) so the scheduler only requests supported PIDs
+- [ ] Mode `02` freeze-frame snapshot decoding linked to triggering DTC
+- [ ] Mode `06` on-board monitoring test results (misfire counters, O2/catalyst margin)
+- [ ] Mode `01` PID `01` readiness monitor status & MIL lamp bitmask
+- [ ] Mode `09` calibration ID (`04`), ECU name (`0A`), and CVN (`06`) decoders
+- [ ] Clone ELM327 quirk handling (slow responses, missing `ATS0` support, adaptive timing `ATST`/`ATAT`, single-PID fallback when a dongle rejects batching)
+- [ ] STN11xx / OBDLink fast-path optimization (`STPX`, higher baud rates, extended timeouts)
+- [ ] KWP2000 / ISO 9141-2 header and frame handling for older pre-2008 vehicles
+
+## Phase 2: Knowledge Catalog & Universal Smart Finder
+- [x] Initial curated catalog: 14 core PIDs, 15 high-frequency DTCs, 7 symptoms, 4 guided checks
+- [x] Sub-millisecond `SmartFinder` with exact, prefix, alias, substring, token, and typo-tolerant fuzzy scoring
+- [ ] Expand Mode `01` PID catalog to full SAE J1979 set (100+ PIDs including O2 sensors, EGR, fuel rail pressure, DPF, catalyst temps, hybrid/EV state of charge)
+- [ ] Expand DTC database to 3,000+ SAE J2012 generic codes stored in a compact binary or static table for instant startup
+- [ ] Add manufacturer-specific DTC overlays (optional packs loaded per VIN WMI)
+- [ ] Expand symptom-to-sensor/DTC graph to 30+ common real-world symptoms
+- [ ] Expand guided checks (Fuel Trim Diagnostic, Overheating Check, Catalyst Efficiency Check, Pre-Purchase Inspection, Emissions Readiness Check)
+- [ ] Add recent searches, pinned shortcuts, and contextual suggestions based on active DTCs
+- [ ] Add localization pipeline (English, French, Spanish, German) for plain-language explanations
+
+## Phase 3: Adaptive Polling Engine, Ring Buffers & Virtual ECU Simulator
+- [x] `Transport` trait abstraction decoupled from OS I/O
+- [x] `AdaptiveScheduler` with `Fast` (50 ms), `Medium` (250 ms), `Slow` (2000 ms), `OnDemand` tiers and staleness-first batching
+- [x] Fixed-capacity `TelemetryRingBuffer` with O(1) push and single-pass min/max/avg stats
+- [x] `VirtualEcuTransport` simulating AT init, evolving Mode `01` telemetry, Mode `03`/`04` DTCs, and Mode `0902` VIN
+- [ ] Add per-PID EMA smoothing and rate-of-change / spike detection alerts
+- [ ] Add adaptive backoff & auto-reconnect state machine for flaky Bluetooth/Wi-Fi adapters
+- [ ] Add scenario presets to `obd-sim` (Healthy Cruise, Overheating, Cylinder 1 Misfire, Weak Alternator, Lean Fuel Trim)
+- [ ] Add replay transport reading recorded CSV/JSON sessions through the live engine
+- [ ] Add downsampling (LTTB algorithm) in `obd-engine` for rendering multi-hour charts smoothly
+
+## Phase 4: Android Transports & 1-Tap Auto-Connect
+- [x] `ObdTransport` interface and stubs for BT Classic, BLE, USB Serial, and Wi-Fi TCP
+- [x] Android 12+ Bluetooth runtime permissions declared in `AndroidManifest.xml`
+- [ ] Implement `BluetoothClassicTransport` with RFCOMM UUID discovery and clone-adapter insecure socket fallback
+- [ ] Implement `BleTransport` with Nordic UART / standard ELM327 BLE service & characteristic auto-detection + MTU negotiation
+- [ ] Implement `UsbSerialTransport` using `usb-serial-for-android` (FTDI, CH340, CP210x, PL2303) with auto baud detection
+- [ ] Implement `WifiTcpTransport` with low-latency socket options (`TCP_NODELAY`), connect timeout, and keepalive
+- [ ] Implement foreground service (`ObdSessionService`) for uninterrupted background logging with persistent notification
+- [ ] Implement 1-tap auto-connect remembering last successful adapter and matching VIN profile
+- [ ] Handle Bluetooth/USB permission prompts cleanly inside the connection sheet with clear troubleshooting hints
+
+## Phase 5: Simplified Jetpack Compose UI & UX Flows
+- [x] High-contrast automotive Day/Night Material 3 theme
+- [x] 4-tab navigation shell (`Home`, `Live`, `Diagnose`, `Sessions`) + global Smart Finder overlay
+- [x] Screen scaffolds for Home Health Card, Smart Finder, Live Dashboard, Diagnose, and Sessions
+- [x] Wire `ObdCoreBridge` to live UniFFI bindings from `core/obd-ffi`
+- [x] Add real Compose `Canvas` live line charts / sparklines backed by `TelemetryRingBuffer`
+- [ ] Add circular/linear high-contrast gauges with customizable alert thresholds
+- [ ] Complete windshield HUD Mirror mode (horizontal flip, landscape lock, keep-screen-on, brightness boost)
+- [ ] Complete guided check interactive step-by-step runner with live pass/warn/fail thresholds
+- [ ] Complete DTC Freeze Frame detail sheet and side-by-side live sensor viewer
+- [ ] Complete Safe Clear Codes confirmation flow (warns about readiness monitors & clearing evidence before inspection)
+- [ ] Add Vehicle Garage editor (auto-filled from VIN, custom nickname, fuel type, odometer, unit overrides)
+- [ ] Add tablet / Android Auto / landscape split-pane responsive layouts
+
+## Phase 6: Logging, Telemetry Export & Extensions
+- [ ] Persist sessions, snapshots, and DTC history locally (Room or SQLite via Rust)
+- [ ] Export recorded trips to CSV and JSON via Android Storage Access Framework
+- [ ] Generate shareable Vehicle Health Report PDF (VIN, timestamp, health score, DTCs, readiness, key snapshots)
+- [ ] Optional Home Assistant / MQTT / webhook telemetry publisher (replacing AndrOBD's APK plugin IPC with lightweight config)
+- [ ] Optional GPS speed/altitude/route correlation with explicit opt-in permission
+
+## Phase 7: Performance Benchmarks, Field Testing & Release Hardening
+- [ ] Add Criterion benchmarks in Rust for frame parsing, batch decoding, ring buffer throughput, and `SmartFinder` latency (< 1 ms target)
+- [ ] Profile Android Compose recompositions (Macrobenchmark / Layout Inspector) to hold steady 60/120fps charts
+- [ ] Field test matrix across physical adapters (genuine OBDLink/STN, cheap ELM327 v1.5 BT, BLE 4.0 dongle, CH340 USB, Wi-Fi clone)
+- [ ] Field test matrix across vehicle protocols (CAN 11-bit 500k, CAN 29-bit, ISO 9141-2, KWP2000)
+- [ ] Add ProGuard/R8 release rules, signing setup, crash-free offline diagnostics, and F-Droid / Play Store release checklist
