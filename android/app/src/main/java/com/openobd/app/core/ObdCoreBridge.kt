@@ -15,6 +15,7 @@ import com.openobd.app.model.DtcGroup
 import com.openobd.app.model.DtcHistoryItemUi
 import com.openobd.app.model.DtcUi
 import com.openobd.app.model.FreezeFrameUi
+import com.openobd.app.model.GpsFixUi
 import com.openobd.app.model.GuidedCheckUi
 import com.openobd.app.model.LiveSensorUi
 import com.openobd.app.model.Mode06TestUi
@@ -27,6 +28,7 @@ import com.openobd.app.model.SearchCategory
 import com.openobd.app.model.SimScenarioUi
 import com.openobd.app.model.SmartFinderResult
 import com.openobd.app.model.VehicleProfileUi
+import com.openobd.app.model.WebhookConfigUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +64,11 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private val engine: ObdEngineHandle = ObdEngineHandle()
     private val garageRepo: GarageRepository? = appContext?.let { GarageRepository(it) }
     private val sessionDb: SessionDatabase? = appContext?.let { SessionDatabase(it) }
+    private val gpsTracker = GpsTelemetryTracker()
+    private val webhookPublisher = TelemetryWebhookPublisher()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
+    private var lastWebhookPublishMs: Long = 0L
     private var activeExternalTransport: ObdTransport? = null
     private var activeAdapterFactory: (() -> ObdTransport)? = null
     private var activeAdapterLabel: String? = null
@@ -134,6 +139,12 @@ class ObdCoreBridge(private val appContext: Context? = null) {
 
     private val _pinnedShortcuts = MutableStateFlow(garageRepo?.loadPinnedShortcuts().orEmpty())
     val pinnedShortcuts: StateFlow<List<String>> = _pinnedShortcuts.asStateFlow()
+
+    val gpsEnabled: StateFlow<Boolean> = gpsTracker.isEnabled
+    val latestGpsFix: StateFlow<GpsFixUi?> = gpsTracker.latestFix
+
+    private val _webhookConfig = MutableStateFlow(garageRepo?.loadWebhookConfig() ?: WebhookConfigUi())
+    val webhookConfig: StateFlow<WebhookConfigUi> = _webhookConfig.asStateFlow()
 
     private val recordedRows = mutableListOf<RecordedRow>()
 
@@ -431,9 +442,70 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         return false
     }
 
+    fun setGpsEnabled(context: Context, enabled: Boolean): Boolean =
+        if (enabled) {
+            gpsTracker.start(context)
+        } else {
+            gpsTracker.stop()
+            true
+        }
+
+    fun updateWebhookConfig(enabled: Boolean, url: String, bearerToken: String) {
+        val updated = _webhookConfig.value.copy(
+            enabled = enabled,
+            url = url.trim(),
+            bearerToken = bearerToken.trim(),
+        )
+        _webhookConfig.value = updated
+        garageRepo?.saveWebhookConfig(updated)
+    }
+
+    fun testWebhookPublish() {
+        val cfg = _webhookConfig.value
+        scope.launch {
+            publishWebhookNow(cfg)
+        }
+    }
+
+    private fun publishWebhookNow(cfg: WebhookConfigUi) {
+        if (cfg.url.isBlank()) {
+            _webhookConfig.value = _webhookConfig.value.copy(lastStatus = "Enter a webhook URL first")
+            return
+        }
+        val result = webhookPublisher.publish(
+            url = cfg.url,
+            bearerToken = cfg.bearerToken,
+            vin = _vin.value,
+            sensors = _sensors.value,
+            gps = if (gpsTracker.isEnabled.value) gpsTracker.latestFix.value else null,
+        )
+        val status = result.fold(
+            onSuccess = { code -> "Published (HTTP $code)" },
+            onFailure = { err -> "Failed: ${err.message ?: "error"}" },
+        )
+        _webhookConfig.value = _webhookConfig.value.copy(lastStatus = status)
+    }
+
     private fun recordSnapshotIfActive(timestampMs: Long, snapshot: List<LiveSensorUi>) {
+        val cfg = _webhookConfig.value
+        if (cfg.enabled && cfg.url.isNotBlank()) {
+            val nowWallMs = System.currentTimeMillis()
+            if (nowWallMs - lastWebhookPublishMs >= WEBHOOK_MIN_INTERVAL_MS) {
+                lastWebhookPublishMs = nowWallMs
+                scope.launch { publishWebhookNow(cfg) }
+            }
+        }
         if (!_recordingState.value.isRecording) return
-        val values = snapshot.associate { it.shortName to it.value }
+        val values = linkedMapOf<String, Double>()
+        snapshot.forEach { values[it.shortName] = it.value }
+        if (gpsTracker.isEnabled.value) {
+            gpsTracker.latestFix.value?.let { fix ->
+                values["GPS_LAT"] = fix.latitude
+                values["GPS_LON"] = fix.longitude
+                values["GPS_ALT_M"] = fix.altitudeM
+                values["GPS_KMH"] = fix.speedKmh
+            }
+        }
         synchronized(recordedRows) {
             if (recordedRows.size >= MAX_RECORDED_ROWS) return
             recordedRows += RecordedRow(
@@ -660,6 +732,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
 
     fun close() {
         pollJob?.cancel()
+        gpsTracker.stop()
         appContext?.let { ObdSessionService.stop(it) }
         engine.disconnect()
         runBlocking { activeExternalTransport?.disconnect() }
@@ -786,6 +859,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         private const val RECONNECT_MAX_ATTEMPTS = 6
         private const val RECONNECT_BASE_DELAY_MS = 1_000L
         private const val RECONNECT_MAX_DELAY_MS = 30_000L
+        private const val WEBHOOK_MIN_INTERVAL_MS = 5_000L
         private val OBD_KEYWORDS = listOf(
             "OBD", "ELM", "VLINK", "VEEPEAK", "KONNWEI", "CARISTA", "OBDLINK", "BFIX", "VGATE",
         )

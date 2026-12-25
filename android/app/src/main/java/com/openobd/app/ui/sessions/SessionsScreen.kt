@@ -1,6 +1,8 @@
 package com.openobd.app.ui.sessions
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -21,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.model.ConnectionStatus
 import java.text.SimpleDateFormat
@@ -53,7 +57,23 @@ fun SessionsScreen(
     val savedVehicles by bridge.savedVehicles.collectAsState()
     val savedSessions by bridge.savedSessions.collectAsState()
     val dtcHistory by bridge.dtcHistory.collectAsState()
+    val gpsEnabled by bridge.gpsEnabled.collectAsState()
+    val gpsFix by bridge.latestGpsFix.collectAsState()
+    val webhookConfig by bridge.webhookConfig.collectAsState()
+    var webhookUrl by remember(webhookConfig.url) { mutableStateOf(webhookConfig.url) }
+    var webhookToken by remember(webhookConfig.bearerToken) { mutableStateOf(webhookConfig.bearerToken) }
     var exportStatus by remember { mutableStateOf<String?>(null) }
+
+    val gpsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            bridge.setGpsEnabled(context, true)
+            exportStatus = "GPS route correlation enabled."
+        } else {
+            exportStatus = "Location permission denied; GPS stays disabled."
+        }
+    }
     var pendingExportSessionId by remember { mutableStateOf<Long?>(null) }
     var editingVin by remember { mutableStateOf<String?>(null) }
     var editingLabel by remember { mutableStateOf("") }
@@ -241,6 +261,128 @@ fun SessionsScreen(
                     exportStatus?.let { msg ->
                         Text(
                             text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Optional Telemetry Extensions (GPS + Home Assistant / Webhook)
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Telemetry Extensions",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "GPS Route Correlation",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = if (gpsEnabled) {
+                                    gpsFix?.let {
+                                        "Speed ${String.format(Locale.US, "%.1f", it.speedKmh)} km/h · Alt ${String.format(Locale.US, "%.0f", it.altitudeM)} m"
+                                    } ?: "Waiting for GPS fix…"
+                                } else {
+                                    "Opt-in: append GPS speed, altitude & coords to logs"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = gpsEnabled,
+                            onCheckedChange = { enable ->
+                                if (!enable) {
+                                    bridge.setGpsEnabled(context, false)
+                                } else if (ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    bridge.setGpsEnabled(context, true)
+                                } else {
+                                    gpsPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                }
+                            },
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Home Assistant / Webhook",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = "POST JSON telemetry every 5s while streaming",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = webhookConfig.enabled,
+                            onCheckedChange = { enable ->
+                                bridge.updateWebhookConfig(enable, webhookUrl, webhookToken)
+                            },
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = webhookUrl,
+                        onValueChange = { webhookUrl = it },
+                        label = { Text("Webhook URL") },
+                        placeholder = { Text("https://ha.local/api/webhook/openobd") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = webhookToken,
+                        onValueChange = { webhookToken = it },
+                        label = { Text("Bearer Token (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                bridge.updateWebhookConfig(webhookConfig.enabled, webhookUrl, webhookToken)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Save")
+                        }
+                        Button(
+                            onClick = {
+                                bridge.updateWebhookConfig(webhookConfig.enabled, webhookUrl, webhookToken)
+                                bridge.testWebhookPublish()
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Test Publish")
+                        }
+                    }
+                    webhookConfig.lastStatus?.let { st ->
+                        Text(
+                            text = st,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary,
                         )

@@ -139,3 +139,19 @@ data class DtcHistoryItemUi(
     val title: String,
     val seenAtMs: Long,
 )
+
+data class GpsFixUi(
+    val latitude: Double,
+    val longitude: Double,
+    val altitudeM: Double,
+    val speedKmh: Double,
+    val accuracyM: Float,
+    val timestampMs: Long,
+)
+
+data class WebhookConfigUi(
+    val enabled: Boolean = false,
+    val url: String = "",
+    val bearerToken: String = "",
+    val lastStatus: String? = null,
+)

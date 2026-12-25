@@ -2,6 +2,7 @@ package com.openobd.app.core
 
 import android.content.Context
 import com.openobd.app.model.VehicleProfileUi
+import com.openobd.app.model.WebhookConfigUi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -154,6 +155,27 @@ class GarageRepository(context: Context) {
         return updated
     }
 
+    fun loadWebhookConfig(): WebhookConfigUi {
+        val raw = prefs.getString(KEY_WEBHOOK_CONFIG, null) ?: return WebhookConfigUi()
+        return runCatching {
+            val obj = JSONObject(raw)
+            WebhookConfigUi(
+                enabled = obj.optBoolean("enabled", false),
+                url = obj.optString("url", ""),
+                bearerToken = obj.optString("bearerToken", ""),
+            )
+        }.getOrDefault(WebhookConfigUi())
+    }
+
+    fun saveWebhookConfig(config: WebhookConfigUi) {
+        val obj = JSONObject().apply {
+            put("enabled", config.enabled)
+            put("url", config.url.trim())
+            put("bearerToken", config.bearerToken.trim())
+        }
+        prefs.edit().putString(KEY_WEBHOOK_CONFIG, obj.toString()).apply()
+    }
+
     private fun loadStringList(key: String): List<String> {
         val raw = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
@@ -188,6 +210,7 @@ class GarageRepository(context: Context) {
         private const val KEY_VEHICLES = "saved_vehicles"
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val KEY_PINNED_SHORTCUTS = "pinned_shortcuts"
+        private const val KEY_WEBHOOK_CONFIG = "webhook_config"
         private const val MAX_RECENT_SEARCHES = 8
     }
 }
