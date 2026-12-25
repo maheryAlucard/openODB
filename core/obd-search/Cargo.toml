@@ -7,3 +7,10 @@ authors.workspace = true
 
 [dependencies]
 obd-catalog = { path = "../obd-catalog" }
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "search_bench"
+harness = false

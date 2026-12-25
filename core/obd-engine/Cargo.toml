@@ -7,3 +7,10 @@ authors.workspace = true
 
 [dependencies]
 obd-protocol = { path = "../obd-protocol" }
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "engine_bench"
+harness = false
