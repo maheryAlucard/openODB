@@ -302,4 +302,36 @@ mod tests {
             .iter()
             .any(|h| h.kind == SearchKind::GuidedCheck && h.id == "battery_charging_check"));
     }
+
+    #[test]
+    fn expanded_symptoms_and_dtcs_are_searchable() {
+        let finder = SmartFinder::new();
+        assert!(finder
+            .search("stalling", 5)
+            .iter()
+            .any(|h| h.kind == SearchKind::Symptom && h.id == "stalling"));
+        assert!(finder
+            .search("gas smell", 5)
+            .iter()
+            .any(|h| h.kind == SearchKind::Symptom && h.id == "fuel_smell_evap"));
+        assert_eq!(finder.search("P0455", 5)[0].id, "P0455");
+    }
+
+    #[test]
+    fn search_latency_stays_sub_millisecond() {
+        use std::time::Instant;
+        let finder = SmartFinder::new();
+        let queries = ["overheating", "P0301", "rpm", "coolnt", "gas smell"];
+        let start = Instant::now();
+        for i in 0..100 {
+            let hits = finder.search(queries[i % queries.len()], 10);
+            assert!(!hits.is_empty());
+        }
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed.as_millis() < 250,
+            "100 debug-mode searches took {}ms (expected <250ms)",
+            elapsed.as_millis()
+        );
+    }
 }

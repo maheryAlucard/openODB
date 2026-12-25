@@ -8,4 +8,4 @@ pub use commands::{
     AT_HEADERS_OFF, AT_LINEFEEDS_OFF, AT_PROTOCOL_NUMBER, AT_RESET, AT_SPACES_OFF, AT_VOLTAGE,
     MAX_MODE01_BATCH_SIZE,
 };
-pub use state_machine::{Elm327Driver, ElmError, ElmState};
+pub use state_machine::{Elm327Driver, ElmCapabilities, ElmError, ElmState};

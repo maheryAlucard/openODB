@@ -38,9 +38,25 @@ impl fmt::Display for ElmError {
 
 impl std::error::Error for ElmError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElmCapabilities {
+    pub supports_batching: bool,
+    pub spaces_off: bool,
+}
+
+impl Default for ElmCapabilities {
+    fn default() -> Self {
+        Self {
+            supports_batching: true,
+            spaces_off: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Elm327Driver {
     state: ElmState,
+    capabilities: ElmCapabilities,
 }
 
 impl Default for Elm327Driver {
@@ -53,7 +69,17 @@ impl Elm327Driver {
     pub fn new() -> Self {
         Self {
             state: ElmState::Disconnected,
+            capabilities: ElmCapabilities::default(),
         }
+    }
+
+    pub fn capabilities(&self) -> ElmCapabilities {
+        self.capabilities
+    }
+
+    /// Disables multi-PID CAN batching (automatic fallback for clone ELM327 adapters).
+    pub fn disable_batching(&mut self) {
+        self.capabilities.supports_batching = false;
     }
 
     pub fn state(&self) -> ElmState {
@@ -77,8 +103,14 @@ impl Elm327Driver {
     }
 
     /// Builds a Mode 01 request for one or more PIDs.
+    ///
+    /// Automatically sends only the first PID when batching has been disabled for clone adapters.
     pub fn build_pid_request(&self, pids: &[u8]) -> String {
-        build_mode01_batch_command(pids)
+        if self.capabilities.supports_batching || pids.len() <= 1 {
+            build_mode01_batch_command(pids)
+        } else {
+            build_mode01_batch_command(&pids[..1])
+        }
     }
 
     /// Parses a raw ELM327 response into normalized data lines or a typed [`ElmError`].
@@ -142,5 +174,16 @@ mod tests {
         let driver = Elm327Driver::new();
         let lines = driver.parse_response("SEARCHING...\r\n41 0C 1A F8\r\n>").unwrap();
         assert_eq!(lines, vec!["410C1AF8"]);
+    }
+
+    #[test]
+    fn disables_batching_for_clone_adapters() {
+        let mut driver = Elm327Driver::new();
+        assert!(driver.capabilities().supports_batching);
+        assert_eq!(driver.build_pid_request(&[0x0C, 0x0D]), "010C0D");
+
+        driver.disable_batching();
+        assert!(!driver.capabilities().supports_batching);
+        assert_eq!(driver.build_pid_request(&[0x0C, 0x0D]), "010C");
     }
 }

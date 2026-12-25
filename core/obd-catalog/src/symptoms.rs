@@ -75,6 +75,46 @@ const SYMPTOMS: &[SymptomSpec] = &[
         related_pids: &[0x05, 0x06, 0x07, 0x2F],
         related_dtcs: &["P0420", "P0442", "P0171", "P0128"],
     },
+    SymptomSpec {
+        id: "stalling",
+        title: "Engine Stalling at Idle / Stops",
+        keywords: &["stall", "stalling", "dies", "shuts off", "surging idle", "rpm drop"],
+        plain_summary: "Watch idle RPM and throttle position while scanning for P0505, P0335, or vacuum leaks.",
+        related_pids: &[0x0C, 0x11, 0x0B, 0x42],
+        related_dtcs: &["P0505", "P0335", "P0171"],
+    },
+    SymptomSpec {
+        id: "hard_cold_start",
+        title: "Hard Cold Start",
+        keywords: &["cold start", "hard start", "long crank", "morning start"],
+        plain_summary: "Check coolant and intake temp sensors plus resting battery voltage before cranking.",
+        related_pids: &[0x05, 0x0F, 0x42],
+        related_dtcs: &["P0118", "P0113", "P0562", "P0340"],
+    },
+    SymptomSpec {
+        id: "transmission_shift",
+        title: "Harsh Shifting / Transmission Warning",
+        keywords: &["transmission", "gearbox", "shifting", "slipping", "jerking", "auto"],
+        plain_summary: "Monitor vehicle speed vs engine RPM and scan for P0700 transmission faults.",
+        related_pids: &[0x0D, 0x0C, 0x42],
+        related_dtcs: &["P0700"],
+    },
+    SymptomSpec {
+        id: "fuel_smell_evap",
+        title: "Gas Smell / Loose Fuel Cap",
+        keywords: &["gas smell", "fuel smell", "petrol", "gas cap", "evap", "vapor"],
+        plain_summary: "Inspect the gas cap seal first and check for EVAP leak codes P0442 or P0455.",
+        related_pids: &[0x2F, 0x06],
+        related_dtcs: &["P0442", "P0455"],
+    },
+    SymptomSpec {
+        id: "black_smoke_rich",
+        title: "Black Exhaust Smoke / Running Rich",
+        keywords: &["black smoke", "rich", "soot", "heavy fuel", "unburned fuel"],
+        plain_summary: "Check negative fuel trims (STFT/LTFT) and scan for P0172 or leaking injectors.",
+        related_pids: &[0x06, 0x07, 0x10],
+        related_dtcs: &["P0172", "P0131"],
+    },
 ];
 
 const GUIDED_CHECKS: &[GuidedCheckSpec] = &[
@@ -127,6 +167,19 @@ const GUIDED_CHECKS: &[GuidedCheckSpec] = &[
         ],
         pids_to_monitor: &[0x06, 0x07, 0x05, 0x42],
         dtc_modes_to_scan: &[0x03, 0x07, 0x0A],
+    },
+    GuidedCheckSpec {
+        id: "fuel_trim_check",
+        title: "Fuel Trim & Vacuum Leak Check",
+        summary: "Spot hidden intake leaks, dirty MAF sensors, or rich injectors using STFT/LTFT.",
+        steps: &[
+            "Warm the engine to normal operating temperature (85–95°C).",
+            "At idle, confirm STFT and LTFT stay between -10% and +10%.",
+            "Raise RPM to 2,500: if trims drop toward 0%, suspect an intake vacuum leak.",
+            "Scan for P0171, P0172, P0174, or P0101.",
+        ],
+        pids_to_monitor: &[0x06, 0x07, 0x10, 0x0C],
+        dtc_modes_to_scan: &[0x03, 0x07],
     },
 ];
 
