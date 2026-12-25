@@ -10,17 +10,39 @@ Use this checklist before cutting a signed GitHub, F-Droid, or Google Play relea
 - [ ] `.\scripts\build-android-core.ps1` (release mode, stripped `.so` libs for `arm64-v8a`, `armeabi-v7a`, `x86_64`)
 - [ ] `.\gradlew.bat assembleRelease` passes with R8 minification & resource shrinking enabled
 
-## 2. Release Signing Environment Variables
-OpenOBD never commits keystores or credentials. Configure signing via environment variables:
+## 2. Release Signing & Keystore Management
+OpenOBD never commits keystores, passwords, or signing configs to Git (`.gitignore` excludes `*.jks` and `*.keystore`). Keep your release keystore **outside the repository** (for example under `$HOME\.android\`) and back up both the `.jks` file and its password in a password manager so future updates can install in place without uninstalling user data.
+
+### Generating a Local Release Keystore (PowerShell)
+```powershell
+keytool -genkeypair -keystore "$HOME\.android\openobd-release.jks" `
+  -storetype PKCS12 -alias openobd -keyalg RSA -keysize 2048 -validity 10000 `
+  -dname "CN=OpenOBD Local Release, O=OpenOBD, C=US"
+```
+
+### Configuring Signing Environment Variables
+Set these variables in your shell session (or in a private PowerShell script stored outside the repository and dot-sourced before building):
 
 ```powershell
-$env:OPENOBD_KEYSTORE_PATH = "C:\keys\openobd-release.jks"
-$env:OPENOBD_KEYSTORE_PASSWORD = "<password>"
+$env:OPENOBD_KEYSTORE_PATH = "$HOME\.android\openobd-release.jks"
+$env:OPENOBD_KEYSTORE_PASSWORD = "<strong-password>"
 $env:OPENOBD_KEY_ALIAS = "openobd"
-$env:OPENOBD_KEY_PASSWORD = "<password>"
+$env:OPENOBD_KEY_PASSWORD = "<strong-password>"
 ```
 
 When `OPENOBD_KEYSTORE_PATH` is unset, `assembleRelease` produces an unsigned release APK suitable for F-Droid reproducible builds.
+
+### Building & Installing a Signed Release APK via ADB
+```powershell
+# Optional: dot-source your private env file kept outside the repo
+# . "$HOME\.android\openobd-release.env.ps1"
+
+Set-Location android
+.\gradlew.bat :app:assembleRelease
+adb install -r app\build\outputs\apk\release\app-release.apk
+```
+
+> **Note:** If a device already has an app signed with a *different* keystore, Android will reject `adb install -r`. Uninstall the previous package first (`adb uninstall com.openobd.app`) — this clears local app data.
 
 ## 3. Store & Privacy Disclosures
 - **Offline-first diagnostics:** All protocol decoding, DTC lookup, Smart Finder search, and SQLite session logging run strictly on-device with no cloud account or telemetry tracking.
