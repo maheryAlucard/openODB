@@ -56,9 +56,18 @@ pub enum Unit {
     Percent,
     Kpa,
     Psi,
+    Pa,
     Volts,
+    Milliamps,
     GramsPerSec,
+    LitersPerHour,
+    TorqueNm,
+    Ratio,
+    Seconds,
+    Minutes,
+    Km,
     Degrees,
+    Count,
     Raw,
 }
 
@@ -73,9 +82,18 @@ impl fmt::Display for Unit {
             Unit::Percent => "%",
             Unit::Kpa => "kPa",
             Unit::Psi => "psi",
+            Unit::Pa => "Pa",
             Unit::Volts => "V",
+            Unit::Milliamps => "mA",
             Unit::GramsPerSec => "g/s",
+            Unit::LitersPerHour => "L/h",
+            Unit::TorqueNm => "Nm",
+            Unit::Ratio => "λ",
+            Unit::Seconds => "s",
+            Unit::Minutes => "min",
+            Unit::Km => "km",
             Unit::Degrees => "°",
+            Unit::Count => "",
             Unit::Raw => "",
         };
         write!(f, "{s}")
@@ -119,11 +137,46 @@ impl fmt::Display for PidError {
 
 impl std::error::Error for PidError {}
 
-/// Expected data byte count for supported Mode 01 PIDs.
+/// Expected data byte count for supported Mode 01 PIDs (SAE J1979).
 pub fn mode01_data_len(pid: u8) -> Option<usize> {
     match pid {
-        0x04 | 0x05 | 0x06 | 0x07 | 0x0B | 0x0D | 0x0E | 0x0F | 0x11 | 0x2F | 0x33 => Some(1),
-        0x0C | 0x10 | 0x42 => Some(2),
+        // 1-byte PIDs
+        0x04..=0x0B
+        | 0x0D..=0x0F
+        | 0x11..=0x13
+        | 0x1C..=0x1E
+        | 0x2C..=0x30
+        | 0x33
+        | 0x45..=0x4C
+        | 0x51..=0x52
+        | 0x5A..=0x5C
+        | 0x5F
+        | 0x61..=0x62
+        | 0x8D..=0x8E => Some(1),
+        // 2-byte PIDs
+        0x03
+        | 0x0C
+        | 0x10
+        | 0x14..=0x1B
+        | 0x1F
+        | 0x21..=0x23
+        | 0x31..=0x32
+        | 0x3C..=0x3F
+        | 0x42..=0x44
+        | 0x4D..=0x4E
+        | 0x53..=0x59
+        | 0x5D..=0x5E
+        | 0x63 => Some(2),
+        // 3-byte PIDs
+        0x67 | 0x6F => Some(3),
+        // 4-byte PIDs
+        0x24..=0x2B | 0x34..=0x3B | 0x50 | 0xA6 => Some(4),
+        // 7-byte PIDs
+        0x68 | 0x7A..=0x7B => Some(7),
+        // 9-byte PIDs
+        0x78..=0x79 | 0x7C => Some(9),
+        // 10-byte PIDs
+        0x70 => Some(10),
         _ => None,
     }
 }
@@ -140,24 +193,85 @@ pub fn decode_mode01_pid(pid: u8, data: &[u8]) -> Result<(PidValue, Unit), PidEr
     }
     let a = data[0] as f64;
     let b = data.get(1).copied().unwrap_or(0) as f64;
+    let c = data.get(2).copied().unwrap_or(0) as f64;
+    let d = data.get(3).copied().unwrap_or(0) as f64;
+    let ab = a * 256.0 + b;
+    let bc = b * 256.0 + c;
+    let cd = c * 256.0 + d;
 
     let decoded = match pid {
-        0x04 => (PidValue::Number(a * 100.0 / 255.0), Unit::Percent),
-        0x05 => (PidValue::Number(a - 40.0), Unit::Celsius),
-        0x06 | 0x07 => (PidValue::Number((a - 128.0) * 100.0 / 128.0), Unit::Percent),
-        0x0B => (PidValue::Number(a), Unit::Kpa),
-        0x0C => (PidValue::Number(((a * 256.0) + b) / 4.0), Unit::Rpm),
+        // Bitmask / status / enum PIDs
+        0x03 => (
+            PidValue::Bitmask(u16::from_be_bytes([data[0], data[1]]) as u32),
+            Unit::Raw,
+        ),
+        0x12 | 0x13 | 0x1C | 0x1D | 0x1E | 0x51 | 0x5F => {
+            (PidValue::Bitmask(data[0] as u32), Unit::Raw)
+        }
+        // Core engine, load, temp, trims, air, fuel
+        0x04 | 0x11 | 0x2C | 0x2E | 0x2F | 0x45 | 0x47..=0x4C | 0x52 | 0x5A | 0x5B | 0x8D => {
+            (PidValue::Number(a * 100.0 / 255.0), Unit::Percent)
+        }
+        0x05 | 0x0F | 0x46 | 0x5C => (PidValue::Number(a - 40.0), Unit::Celsius),
+        0x06..=0x09 | 0x2D | 0x55..=0x58 => {
+            (PidValue::Number((a - 128.0) * 100.0 / 128.0), Unit::Percent)
+        }
+        0x0A => (PidValue::Number(a * 3.0), Unit::Kpa),
+        0x0B | 0x33 => (PidValue::Number(a), Unit::Kpa),
+        0x0C => (PidValue::Number(ab / 4.0), Unit::Rpm),
         0x0D => (PidValue::Number(a), Unit::Kmh),
         0x0E => (PidValue::Number(a / 2.0 - 64.0), Unit::Degrees),
-        0x0F => (PidValue::Number(a - 40.0), Unit::Celsius),
-        0x10 => (
-            PidValue::Number(((a * 256.0) + b) / 100.0),
-            Unit::GramsPerSec,
+        0x10 => (PidValue::Number(ab / 100.0), Unit::GramsPerSec),
+        // Narrowband O2 sensor voltage (B1S1..B2S4)
+        0x14..=0x1B => (PidValue::Number(a / 200.0), Unit::Volts),
+        // Timers, counters, distances
+        0x1F => (PidValue::Number(ab), Unit::Seconds),
+        0x21 | 0x31 => (PidValue::Number(ab), Unit::Km),
+        0x30 => (PidValue::Number(a), Unit::Count),
+        0x4D | 0x4E => (PidValue::Number(ab), Unit::Minutes),
+        // Fuel rail pressure
+        0x22 => (PidValue::Number(ab * 0.079), Unit::Kpa),
+        0x23 | 0x59 => (PidValue::Number(ab * 10.0), Unit::Kpa),
+        // Wideband O2 equivalence ratio (λ)
+        0x24..=0x2B => (PidValue::Number(ab * 2.0 / 65536.0), Unit::Ratio),
+        // Evap vapor pressure
+        0x32 => (
+            PidValue::Number(i16::from_be_bytes([data[0], data[1]]) as f64 / 4.0),
+            Unit::Pa,
         ),
-        0x11 => (PidValue::Number(a * 100.0 / 255.0), Unit::Percent),
-        0x2F => (PidValue::Number(a * 100.0 / 255.0), Unit::Percent),
-        0x33 => (PidValue::Number(a), Unit::Kpa),
-        0x42 => (PidValue::Number(((a * 256.0) + b) / 1000.0), Unit::Volts),
+        0x53 => (PidValue::Number(ab / 200.0), Unit::Kpa),
+        0x54 => (
+            PidValue::Number(i16::from_be_bytes([data[0], data[1]]) as f64),
+            Unit::Pa,
+        ),
+        // Wideband O2 sensor current (mA)
+        0x34..=0x3B => (PidValue::Number(cd / 256.0 - 128.0), Unit::Milliamps),
+        // Catalyst temperatures (B1S1, B2S1, B1S2, B2S2)
+        0x3C..=0x3F => (PidValue::Number(ab / 10.0 - 40.0), Unit::Celsius),
+        // Voltage, absolute load, commanded lambda
+        0x42 => (PidValue::Number(ab / 1000.0), Unit::Volts),
+        0x43 => (PidValue::Number(ab * 100.0 / 255.0), Unit::Percent),
+        0x44 => (PidValue::Number(ab * 2.0 / 65536.0), Unit::Ratio),
+        // Max MAF airflow
+        0x50 => (PidValue::Number(a * 10.0), Unit::GramsPerSec),
+        // Fuel injection timing & engine fuel rate
+        0x5D => (PidValue::Number(ab / 128.0 - 210.0), Unit::Degrees),
+        0x5E => (PidValue::Number(ab / 20.0), Unit::LitersPerHour),
+        // Engine torque
+        0x61 | 0x62 | 0x8E => (PidValue::Number(a - 125.0), Unit::Percent),
+        0x63 => (PidValue::Number(ab), Unit::TorqueNm),
+        // Extended coolant / intake air / turbo / EGT / DPF / odometer
+        0x67 | 0x68 => (PidValue::Number(b - 40.0), Unit::Celsius),
+        0x6F => (PidValue::Number(b), Unit::Kpa),
+        0x70 => (PidValue::Number(bc * 0.03125), Unit::Kpa),
+        0x78 | 0x79 | 0x7C => (PidValue::Number(bc / 10.0 - 40.0), Unit::Celsius),
+        0x7A | 0x7B => (PidValue::Number(bc / 100.0), Unit::Kpa),
+        0xA6 => (
+            PidValue::Number(
+                u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as f64 / 10.0,
+            ),
+            Unit::Km,
+        ),
         _ => return Err(PidError::UnsupportedPid(pid)),
     };
     Ok(decoded)
@@ -503,5 +617,73 @@ mod tests {
         assert!(!results[1].passed);
         assert_eq!(results[1].mid, 0xA2);
         assert_eq!(results[1].value, 1200);
+    }
+
+    #[test]
+    fn decodes_extended_mode01_pid_categories() {
+        // Fuel rail gauge pressure (PID 0x23): 350 * 10 = 3500 kPa
+        let (val, unit) = decode_mode01_pid(0x23, &[0x01, 0x5E]).unwrap();
+        assert_eq!(unit, Unit::Kpa);
+        assert_eq!(val, PidValue::Number(3500.0));
+
+        // Catalyst temp B1S1 (PID 0x3C): (4400 / 10) - 40 = 400 °C
+        let (val, unit) = decode_mode01_pid(0x3C, &[0x11, 0x30]).unwrap();
+        assert_eq!(unit, Unit::Celsius);
+        assert_eq!(val, PidValue::Number(400.0));
+
+        // Engine oil temp (PID 0x5C): 135 - 40 = 95 °C
+        let (val, unit) = decode_mode01_pid(0x5C, &[0x87]).unwrap();
+        assert_eq!(unit, Unit::Celsius);
+        assert_eq!(val, PidValue::Number(95.0));
+
+        // Hybrid/EV SoC (PID 0x5B): 204 * 100 / 255 = 80.0%
+        let (val, unit) = decode_mode01_pid(0x5B, &[0xCC]).unwrap();
+        assert_eq!(unit, Unit::Percent);
+        assert_eq!(val, PidValue::Number(80.0));
+
+        // Narrowband O2 sensor voltage (PID 0x14): 90 / 200 = 0.45 V
+        let (val, unit) = decode_mode01_pid(0x14, &[0x5A, 0x80]).unwrap();
+        assert_eq!(unit, Unit::Volts);
+        assert_eq!(val, PidValue::Number(0.45));
+
+        // Wideband O2 equivalence ratio (PID 0x24): 32768 * 2 / 65536 = 1.0 λ
+        let (val, unit) = decode_mode01_pid(0x24, &[0x80, 0x00, 0x00, 0x00]).unwrap();
+        assert_eq!(unit, Unit::Ratio);
+        assert_eq!(val, PidValue::Number(1.0));
+
+        // Wideband O2 current (PID 0x34): 32768 / 256 - 128 = 0.0 mA
+        let (val, unit) = decode_mode01_pid(0x34, &[0x80, 0x00, 0x80, 0x00]).unwrap();
+        assert_eq!(unit, Unit::Milliamps);
+        assert_eq!(val, PidValue::Number(0.0));
+
+        // Torque (PID 0x62): 175 - 125 = 50%
+        let (val, unit) = decode_mode01_pid(0x62, &[0xAF]).unwrap();
+        assert_eq!(unit, Unit::Percent);
+        assert_eq!(val, PidValue::Number(50.0));
+
+        // Commanded EGR (PID 0x2C): 51 * 100 / 255 = 20%
+        let (val, unit) = decode_mode01_pid(0x2C, &[0x33]).unwrap();
+        assert_eq!(unit, Unit::Percent);
+        assert_eq!(val, PidValue::Number(20.0));
+
+        // Evap vapor pressure (PID 0x32): -40 / 4 = -10 Pa
+        let (val, unit) = decode_mode01_pid(0x32, &[0xFF, 0xD8]).unwrap();
+        assert_eq!(unit, Unit::Pa);
+        assert_eq!(val, PidValue::Number(-10.0));
+
+        // Runtime (PID 0x1F) & distance with MIL (PID 0x21)
+        assert_eq!(
+            decode_mode01_pid(0x1F, &[0x01, 0x2C]).unwrap(),
+            (PidValue::Number(300.0), Unit::Seconds)
+        );
+        assert_eq!(
+            decode_mode01_pid(0x21, &[0x00, 0x64]).unwrap(),
+            (PidValue::Number(100.0), Unit::Km)
+        );
+
+        // Odometer (PID 0xA6): 1234567 / 10 = 123456.7 km
+        let (val, unit) = decode_mode01_pid(0xA6, &1_234_567u32.to_be_bytes()).unwrap();
+        assert_eq!(unit, Unit::Km);
+        assert_eq!(val, PidValue::Number(123_456.7));
     }
 }

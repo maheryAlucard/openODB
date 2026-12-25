@@ -1,4 +1,6 @@
-use obd_catalog::{all_dtcs, all_guided_checks, all_pids, all_symptoms};
+use std::collections::HashMap;
+
+use obd_catalog::{all_dtcs, all_generic_dtcs, all_guided_checks, all_pids, all_symptoms};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchKind {
@@ -19,13 +21,161 @@ pub struct SearchHit {
     pub related_pids: Vec<u8>,
 }
 
-/// Fast, in-memory search index ranking exact codes, aliases, substrings, and typos.
-#[derive(Debug, Default)]
-pub struct SmartFinder;
+struct IndexedItem {
+    kind: SearchKind,
+    id: String,
+    title: String,
+    subtitle: String,
+    related_pids: Vec<u8>,
+    exact_codes: Vec<String>,
+    title_lc: String,
+    title_words: Vec<String>,
+    aliases_lc: Vec<String>,
+    body_lc: String,
+}
+
+/// Fast, pre-indexed in-memory search ranking exact codes, aliases, substrings, and typos.
+pub struct SmartFinder {
+    items: Vec<IndexedItem>,
+    exact_code_map: HashMap<String, Vec<usize>>,
+}
+
+impl Default for SmartFinder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SmartFinder {
     pub fn new() -> Self {
-        Self
+        let mut items = Vec::with_capacity(
+            all_pids().len()
+                + all_dtcs().len()
+                + all_generic_dtcs().len()
+                + all_symptoms().len()
+                + all_guided_checks().len(),
+        );
+
+        // 1. Live sensors (PIDs)
+        for pid in all_pids() {
+            let code_hex = format!("01{:02X}", pid.code);
+            let code_hex_lc = code_hex.to_ascii_lowercase();
+            let short_lc = pid.short_name.to_ascii_lowercase();
+            let title_lc = pid.plain_name.to_ascii_lowercase();
+            let title_words = split_words(&title_lc);
+            items.push(IndexedItem {
+                kind: SearchKind::Pid,
+                id: code_hex,
+                title: pid.plain_name.to_string(),
+                subtitle: if pid.unit.is_empty() {
+                    pid.short_name.to_string()
+                } else {
+                    format!("{} · {}", pid.short_name, pid.unit)
+                },
+                related_pids: vec![pid.code],
+                exact_codes: vec![code_hex_lc, short_lc],
+                title_lc,
+                title_words,
+                aliases_lc: pid.aliases.iter().map(|a| a.to_ascii_lowercase()).collect(),
+                body_lc: pid.description.to_ascii_lowercase(),
+            });
+        }
+
+        // 2. Curated trouble codes (DTCs)
+        for dtc in all_dtcs() {
+            let code_lc = dtc.code.to_ascii_lowercase();
+            let title_lc = dtc.title.to_ascii_lowercase();
+            let title_words = split_words(&title_lc);
+            items.push(IndexedItem {
+                kind: SearchKind::Dtc,
+                id: dtc.code.to_string(),
+                title: format!("{} — {}", dtc.code, dtc.title),
+                subtitle: dtc.plain_explanation.to_string(),
+                related_pids: dtc.related_pids.to_vec(),
+                exact_codes: vec![code_lc],
+                title_lc,
+                title_words,
+                aliases_lc: dtc
+                    .likely_causes
+                    .iter()
+                    .map(|a| a.to_ascii_lowercase())
+                    .collect(),
+                body_lc: dtc.plain_explanation.to_ascii_lowercase(),
+            });
+        }
+
+        // 3. Generic SAE J2012 trouble codes
+        for (code, title) in all_generic_dtcs() {
+            let code_lc = code.to_ascii_lowercase();
+            let title_lc = title.to_ascii_lowercase();
+            let title_words = split_words(&title_lc);
+            items.push(IndexedItem {
+                kind: SearchKind::Dtc,
+                id: (*code).to_string(),
+                title: format!("{code} — {title}"),
+                subtitle: "Standard SAE J2012 generic fault code".to_string(),
+                related_pids: Vec::new(),
+                exact_codes: vec![code_lc],
+                title_lc,
+                title_words,
+                aliases_lc: Vec::new(),
+                body_lc: String::new(),
+            });
+        }
+
+        // 4. Symptoms
+        for sym in all_symptoms() {
+            let id_lc = sym.id.to_ascii_lowercase();
+            let title_lc = sym.title.to_ascii_lowercase();
+            let title_words = split_words(&title_lc);
+            items.push(IndexedItem {
+                kind: SearchKind::Symptom,
+                id: sym.id.to_string(),
+                title: sym.title.to_string(),
+                subtitle: sym.plain_summary.to_string(),
+                related_pids: sym.related_pids.to_vec(),
+                exact_codes: vec![id_lc],
+                title_lc,
+                title_words,
+                aliases_lc: sym
+                    .keywords
+                    .iter()
+                    .map(|k| k.to_ascii_lowercase())
+                    .collect(),
+                body_lc: sym.plain_summary.to_ascii_lowercase(),
+            });
+        }
+
+        // 5. Guided checks
+        for check in all_guided_checks() {
+            let id_lc = check.id.to_ascii_lowercase();
+            let title_lc = check.title.to_ascii_lowercase();
+            let title_words = split_words(&title_lc);
+            items.push(IndexedItem {
+                kind: SearchKind::GuidedCheck,
+                id: check.id.to_string(),
+                title: check.title.to_string(),
+                subtitle: check.summary.to_string(),
+                related_pids: check.pids_to_monitor.to_vec(),
+                exact_codes: vec![id_lc],
+                title_lc,
+                title_words,
+                aliases_lc: Vec::new(),
+                body_lc: check.summary.to_ascii_lowercase(),
+            });
+        }
+
+        let mut exact_code_map: HashMap<String, Vec<usize>> = HashMap::new();
+        for (idx, item) in items.iter().enumerate() {
+            for code in &item.exact_codes {
+                exact_code_map.entry(code.clone()).or_default().push(idx);
+            }
+        }
+
+        Self {
+            items,
+            exact_code_map,
+        }
     }
 
     pub fn search(&self, raw_query: &str, limit: usize) -> Vec<SearchHit> {
@@ -35,196 +185,113 @@ impl SmartFinder {
         }
 
         let tokens: Vec<&str> = query.split_whitespace().collect();
-        let mut hits = Vec::new();
+        let exact_indices = self.exact_code_map.get(&query);
+        let mut ranked: Vec<(usize, u32, &'static str)> = Vec::new();
 
-        // 1. Live sensors (PIDs)
-        for pid in all_pids() {
-            let code_hex = format!("01{:02x}", pid.code);
-            let short_lc = pid.short_name.to_ascii_lowercase();
-            let plain_lc = pid.plain_name.to_ascii_lowercase();
-            let desc_lc = pid.description.to_ascii_lowercase();
-
-            if let Some((score, reason)) = score_entry(
-                &query,
-                &tokens,
-                &[&code_hex, &short_lc],
-                &plain_lc,
-                pid.aliases,
-                &desc_lc,
-            ) {
-                hits.push(SearchHit {
-                    kind: SearchKind::Pid,
-                    id: code_hex.to_ascii_uppercase(),
-                    title: pid.plain_name.to_string(),
-                    subtitle: format!("{} · {}", pid.short_name, pid.unit),
-                    score,
-                    match_reason: reason,
-                    related_pids: vec![pid.code],
-                });
+        for (idx, item) in self.items.iter().enumerate() {
+            if exact_indices.is_some_and(|v| v.contains(&idx)) {
+                ranked.push((idx, 1000, "Exact code match"));
+                continue;
+            }
+            if let Some((score, reason)) = score_item(&query, &tokens, item) {
+                ranked.push((idx, score, reason));
             }
         }
 
-        // 2. Trouble codes (DTCs)
-        for dtc in all_dtcs() {
-            let code_lc = dtc.code.to_ascii_lowercase();
-            let title_lc = dtc.title.to_ascii_lowercase();
-            let explain_lc = dtc.plain_explanation.to_ascii_lowercase();
+        ranked.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| self.items[a.0].title.cmp(&self.items[b.0].title))
+        });
+        ranked.truncate(limit);
 
-            if let Some((score, reason)) = score_entry(
-                &query,
-                &tokens,
-                &[&code_lc],
-                &title_lc,
-                dtc.likely_causes,
-                &explain_lc,
-            ) {
-                hits.push(SearchHit {
-                    kind: SearchKind::Dtc,
-                    id: dtc.code.to_string(),
-                    title: format!("{} — {}", dtc.code, dtc.title),
-                    subtitle: dtc.plain_explanation.to_string(),
+        ranked
+            .into_iter()
+            .map(|(idx, score, reason)| {
+                let item = &self.items[idx];
+                SearchHit {
+                    kind: item.kind,
+                    id: item.id.clone(),
+                    title: item.title.clone(),
+                    subtitle: item.subtitle.clone(),
                     score,
-                    match_reason: reason,
-                    related_pids: dtc.related_pids.to_vec(),
-                });
-            }
-        }
-
-        // 3. Symptoms
-        for sym in all_symptoms() {
-            let id_lc = sym.id.to_ascii_lowercase();
-            let title_lc = sym.title.to_ascii_lowercase();
-            let summary_lc = sym.plain_summary.to_ascii_lowercase();
-
-            if let Some((score, reason)) = score_entry(
-                &query,
-                &tokens,
-                &[&id_lc],
-                &title_lc,
-                sym.keywords,
-                &summary_lc,
-            ) {
-                hits.push(SearchHit {
-                    kind: SearchKind::Symptom,
-                    id: sym.id.to_string(),
-                    title: sym.title.to_string(),
-                    subtitle: sym.plain_summary.to_string(),
-                    score,
-                    match_reason: reason,
-                    related_pids: sym.related_pids.to_vec(),
-                });
-            }
-        }
-
-        // 4. Guided Checks
-        for check in all_guided_checks() {
-            let id_lc = check.id.to_ascii_lowercase();
-            let title_lc = check.title.to_ascii_lowercase();
-            let summary_lc = check.summary.to_ascii_lowercase();
-
-            if let Some((score, reason)) =
-                score_entry(&query, &tokens, &[&id_lc], &title_lc, &[], &summary_lc)
-            {
-                hits.push(SearchHit {
-                    kind: SearchKind::GuidedCheck,
-                    id: check.id.to_string(),
-                    title: check.title.to_string(),
-                    subtitle: check.summary.to_string(),
-                    score,
-                    match_reason: reason,
-                    related_pids: check.pids_to_monitor.to_vec(),
-                });
-            }
-        }
-
-        hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
-        hits.truncate(limit);
-        hits
+                    match_reason: reason.to_string(),
+                    related_pids: item.related_pids.clone(),
+                }
+            })
+            .collect()
     }
 
     fn default_suggestions(&self, limit: usize) -> Vec<SearchHit> {
-        let mut out = Vec::new();
-        for check in all_guided_checks() {
-            out.push(SearchHit {
-                kind: SearchKind::GuidedCheck,
-                id: check.id.to_string(),
-                title: check.title.to_string(),
-                subtitle: check.summary.to_string(),
+        self.items
+            .iter()
+            .filter(|i| i.kind == SearchKind::GuidedCheck)
+            .take(limit)
+            .map(|item| SearchHit {
+                kind: item.kind,
+                id: item.id.clone(),
+                title: item.title.clone(),
+                subtitle: item.subtitle.clone(),
                 score: 100,
                 match_reason: "Suggested check".to_string(),
-                related_pids: check.pids_to_monitor.to_vec(),
-            });
-            if out.len() >= limit {
-                return out;
-            }
-        }
-        out
+                related_pids: item.related_pids.clone(),
+            })
+            .collect()
     }
 }
 
-fn score_entry(
-    query: &str,
-    tokens: &[&str],
-    exact_codes: &[&str],
-    title_lc: &str,
-    aliases: &[&str],
-    body_lc: &str,
-) -> Option<(u32, String)> {
-    for code in exact_codes {
-        if *code == query {
-            return Some((1000, "Exact code match".to_string()));
-        }
-    }
-    for code in exact_codes {
+fn split_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn score_item(query: &str, tokens: &[&str], item: &IndexedItem) -> Option<(u32, &'static str)> {
+    for code in &item.exact_codes {
         if code.starts_with(query) {
-            return Some((600, "Code prefix match".to_string()));
+            return Some((600, "Code prefix match"));
         }
     }
-    if title_lc.starts_with(query) {
-        return Some((600, "Title prefix match".to_string()));
+    if item.title_lc.starts_with(query) {
+        return Some((600, "Title prefix match"));
     }
-    for alias in aliases {
-        let alias_lc = alias.to_ascii_lowercase();
-        if alias_lc == query {
-            return Some((450, "Keyword match".to_string()));
+    for alias in &item.aliases_lc {
+        if alias == query {
+            return Some((450, "Keyword match"));
         }
     }
-    for alias in aliases {
-        let alias_lc = alias.to_ascii_lowercase();
-        if alias_lc.contains(query) || query.contains(&alias_lc) {
-            return Some((380, "Alias match".to_string()));
+    for alias in &item.aliases_lc {
+        if alias.contains(query) || query.contains(alias.as_str()) {
+            return Some((380, "Alias match"));
         }
     }
-    if title_lc.contains(query) || body_lc.contains(query) {
-        return Some((300, "Description match".to_string()));
+    if item.title_lc.contains(query) || item.body_lc.contains(query) {
+        return Some((300, "Description match"));
     }
 
-    // Token overlap + typo tolerance (edit distance 1 or subsequence on title words)
     let mut best_score = 0u32;
     let mut matched_tokens = 0usize;
-    let title_words: Vec<&str> = title_lc
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
 
     for token in tokens {
-        if title_lc.contains(token) || body_lc.contains(token) {
+        if item.title_lc.contains(token) || item.body_lc.contains(token) {
             matched_tokens += 1;
             best_score = best_score.max(220);
             continue;
         }
-        if title_words
+        if item
+            .title_words
             .iter()
             .any(|w| is_edit_distance_at_most_one(token, w))
-            || aliases
+            || item
+                .aliases_lc
                 .iter()
-                .any(|a| is_edit_distance_at_most_one(token, &a.to_ascii_lowercase()))
+                .any(|a| is_edit_distance_at_most_one(token, a))
         {
             matched_tokens += 1;
             best_score = best_score.max(200);
             continue;
         }
-        if token.len() >= 4 && title_words.iter().any(|w| is_subsequence(token, w)) {
+        if token.len() >= 4 && item.title_words.iter().any(|w| is_subsequence(token, w)) {
             matched_tokens += 1;
             best_score = best_score.max(150);
         }
@@ -232,7 +299,7 @@ fn score_entry(
 
     if matched_tokens > 0 {
         let bonus = (matched_tokens as u32 - 1) * 20;
-        Some((best_score + bonus, "Fuzzy match".to_string()))
+        Some((best_score + bonus, "Fuzzy match"))
     } else {
         None
     }
@@ -292,6 +359,15 @@ mod tests {
     }
 
     #[test]
+    fn generic_sae_j2012_dtc_is_searchable() {
+        let finder = SmartFinder::new();
+        let hits = finder.search("P0308", 5);
+        assert_eq!(hits[0].kind, SearchKind::Dtc);
+        assert_eq!(hits[0].id, "P0308");
+        assert!(hits[0].title.contains("Cylinder 8"));
+    }
+
+    #[test]
     fn overheating_surfaces_symptom_and_coolant() {
         let finder = SmartFinder::new();
         let hits = finder.search("overheating", 8);
@@ -344,6 +420,14 @@ mod tests {
             .iter()
             .any(|h| h.kind == SearchKind::Symptom && h.id == "fuel_smell_evap"));
         assert_eq!(finder.search("P0455", 5)[0].id, "P0455");
+        assert!(finder
+            .search("dpf", 8)
+            .iter()
+            .any(|h| h.kind == SearchKind::Symptom && h.id == "dpf_warning"));
+        assert!(finder
+            .search("hybrid battery", 8)
+            .iter()
+            .any(|h| h.kind == SearchKind::Pid && h.id == "015B"));
     }
 
     #[test]
