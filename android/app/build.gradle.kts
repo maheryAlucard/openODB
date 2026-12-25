@@ -21,10 +21,27 @@ android {
         }
     }
 
+    val releaseStorePath = System.getenv("OPENOBD_KEYSTORE_PATH")
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() && file(releaseStorePath).exists()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath)
+                storePassword = System.getenv("OPENOBD_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OPENOBD_KEY_ALIAS")
+                keyPassword = System.getenv("OPENOBD_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
