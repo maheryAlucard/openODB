@@ -129,6 +129,12 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private val _dtcHistory = MutableStateFlow(sessionDb?.listDtcHistory().orEmpty())
     val dtcHistory: StateFlow<List<DtcHistoryItemUi>> = _dtcHistory.asStateFlow()
 
+    private val _recentSearches = MutableStateFlow(garageRepo?.loadRecentSearches().orEmpty())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    private val _pinnedShortcuts = MutableStateFlow(garageRepo?.loadPinnedShortcuts().orEmpty())
+    val pinnedShortcuts: StateFlow<List<String>> = _pinnedShortcuts.asStateFlow()
+
     private val recordedRows = mutableListOf<RecordedRow>()
 
     val guidedChecks: List<GuidedCheckUi> = engine.guidedChecks().map { c ->
@@ -605,6 +611,31 @@ class ObdCoreBridge(private val appContext: Context? = null) {
                 _readiness.value = runCatching { engine.readReadiness().toUi() }.getOrNull()
                 _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
             }
+        }
+    }
+
+    fun recordSearch(query: String) {
+        val repo = garageRepo ?: return
+        _recentSearches.value = repo.addRecentSearch(query)
+    }
+
+    fun togglePinnedShortcut(label: String) {
+        val repo = garageRepo ?: return
+        _pinnedShortcuts.value = repo.togglePinnedShortcut(label)
+    }
+
+    fun contextualDtcSuggestions(): List<SmartFinderResult> {
+        val activeDtcs = _dtcs.value.filter { it.group == DtcGroup.ACTIVE }
+        if (activeDtcs.isEmpty()) return emptyList()
+        return activeDtcs.map { dtc ->
+            SmartFinderResult(
+                id = dtc.code,
+                category = SearchCategory.FAULT,
+                title = "${dtc.code} — ${dtc.title}",
+                subtitle = dtc.explanation,
+                matchReason = "Active DTC",
+                relatedPids = dtc.relatedPids,
+            )
         }
     }
 

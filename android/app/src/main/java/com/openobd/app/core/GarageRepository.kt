@@ -122,6 +122,57 @@ class GarageRepository(context: Context) {
         prefs.edit().putString(KEY_VEHICLES, arr.toString()).apply()
     }
 
+    fun loadRecentSearches(): List<String> = loadStringList(KEY_RECENT_SEARCHES)
+
+    fun addRecentSearch(query: String): List<String> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return loadRecentSearches()
+        val updated = buildList {
+            add(trimmed)
+            loadRecentSearches()
+                .filterNot { it.equals(trimmed, ignoreCase = true) }
+                .take(MAX_RECENT_SEARCHES - 1)
+                .forEach(::add)
+        }
+        saveStringList(KEY_RECENT_SEARCHES, updated)
+        return updated
+    }
+
+    fun loadPinnedShortcuts(): List<String> = loadStringList(KEY_PINNED_SHORTCUTS)
+
+    fun togglePinnedShortcut(label: String): List<String> {
+        val trimmed = label.trim()
+        if (trimmed.isEmpty()) return loadPinnedShortcuts()
+        val current = loadPinnedShortcuts()
+        val exists = current.any { it.equals(trimmed, ignoreCase = true) }
+        val updated = if (exists) {
+            current.filterNot { it.equals(trimmed, ignoreCase = true) }
+        } else {
+            listOf(trimmed) + current
+        }
+        saveStringList(KEY_PINNED_SHORTCUTS, updated)
+        return updated
+    }
+
+    private fun loadStringList(key: String): List<String> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i, "").trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveStringList(key: String, values: List<String>) {
+        val arr = JSONArray()
+        values.forEach { arr.put(it) }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
     private fun defaultVehicles(): List<VehicleProfileUi> = listOf(
         VehicleProfileUi(
             vin = "1HGCM82633A004352",
@@ -135,5 +186,8 @@ class GarageRepository(context: Context) {
         private const val PREFS_NAME = "openobd_garage"
         private const val KEY_LAST_ADAPTER = "last_adapter"
         private const val KEY_VEHICLES = "saved_vehicles"
+        private const val KEY_RECENT_SEARCHES = "recent_searches"
+        private const val KEY_PINNED_SHORTCUTS = "pinned_shortcuts"
+        private const val MAX_RECENT_SEARCHES = 8
     }
 }
