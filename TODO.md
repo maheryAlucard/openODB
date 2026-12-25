@@ -22,7 +22,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Full ISO-TP (ISO 15765-2) multi-frame reassembly with sequence-number checking (FF/CF frames; FC flow-control still planned for hardware writes)
 - [x] Supported-PID bitmask parsing (`0x00`, `0x20`, `0x40`, `0x60`, `0x80`, `0xA0`, `0xC0`) so the scheduler only requests supported PIDs
 - [x] Mode `02` freeze-frame snapshot decoding linked to triggering DTC
-- [x] Mode `06` on-board monitoring test results (misfire counters, O2/catalyst margin)
+- [x] Mode `06` on-board monitoring test results (misfire counters, O2/catalyst margin — wired end-to-end via FFI & Diagnose UI)
 - [x] Mode `01` PID `01` readiness monitor status & MIL lamp bitmask
 - [ ] Mode `09` calibration ID (`04`), ECU name (`0A`), and CVN (`06`) decoders
 - [x] Clone ELM327 quirk handling (single-PID fallback when a dongle rejects batching; adaptive timing `ATST`/`ATAT` and missing `ATS0` still planned)
@@ -31,12 +31,12 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 
 ## Phase 2: Knowledge Catalog & Universal Smart Finder
 - [x] Initial curated catalog: 14 core PIDs, 15 high-frequency DTCs, 7 symptoms, 4 guided checks
-- [x] Sub-millisecond `SmartFinder` with exact, prefix, alias, substring, token, and typo-tolerant fuzzy scoring
-- [ ] Expand Mode `01` PID catalog to full SAE J1979 set (100+ PIDs including O2 sensors, EGR, fuel rail pressure, DPF, catalyst temps, hybrid/EV state of charge)
-- [ ] Expand DTC database to 3,000+ SAE J2012 generic codes stored in a compact binary or static table for instant startup
+- [x] Sub-millisecond pre-indexed `SmartFinder` with exact code map, prefix, alias, substring, token, and typo-tolerant fuzzy scoring
+- [x] Expand Mode `01` PID catalog to full SAE J1979 set (104 PIDs including O2 sensors, wideband lambda/current, EGR, EVAP, fuel rail pressure, DPF, EGT, catalyst temps, torque, oil temp, odometer, hybrid/EV SoC)
+- [ ] Expand DTC database to 3,000+ SAE J2012 generic codes stored in a compact binary or static table for instant startup (403 unique codes now included: 62 rich curated + 341 generic SAE J2012 + subsystem classifier fallback)
 - [ ] Add manufacturer-specific DTC overlays (optional packs loaded per VIN WMI)
-- [ ] Expand symptom-to-sensor/DTC graph to 30+ common real-world symptoms
-- [ ] Expand guided checks (Fuel Trim Diagnostic, Overheating Check, Catalyst Efficiency Check, Pre-Purchase Inspection, Emissions Readiness Check)
+- [x] Expand symptom-to-sensor/DTC graph to 30+ common real-world symptoms (32 symptoms)
+- [x] Expand guided checks (Quick Health, Battery & Charging, Cooling & Overheating, Used Car Pre-Purchase, Fuel Trim & Vacuum Leak, Catalyst & O2 Efficiency, Emissions & Smog Readiness, Turbo Boost & Airflow)
 - [ ] Add recent searches, pinned shortcuts, and contextual suggestions based on active DTCs
 - [ ] Add localization pipeline (English, French, Spanish, German) for plain-language explanations
 
