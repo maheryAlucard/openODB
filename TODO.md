@@ -25,7 +25,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [ ] Mode `06` on-board monitoring test results (misfire counters, O2/catalyst margin)
 - [x] Mode `01` PID `01` readiness monitor status & MIL lamp bitmask
 - [ ] Mode `09` calibration ID (`04`), ECU name (`0A`), and CVN (`06`) decoders
-- [ ] Clone ELM327 quirk handling (slow responses, missing `ATS0` support, adaptive timing `ATST`/`ATAT`, single-PID fallback when a dongle rejects batching)
+- [x] Clone ELM327 quirk handling (single-PID fallback when a dongle rejects batching; adaptive timing `ATST`/`ATAT` and missing `ATS0` still planned)
 - [ ] STN11xx / OBDLink fast-path optimization (`STPX`, higher baud rates, extended timeouts)
 - [ ] KWP2000 / ISO 9141-2 header and frame handling for older pre-2008 vehicles
 
@@ -70,9 +70,9 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Add real Compose `Canvas` live line charts / sparklines backed by `TelemetryRingBuffer`
 - [ ] Add circular/linear high-contrast gauges with customizable alert thresholds
 - [ ] Complete windshield HUD Mirror mode (horizontal flip, landscape lock, keep-screen-on, brightness boost)
-- [ ] Complete guided check interactive step-by-step runner with live pass/warn/fail thresholds
-- [ ] Complete DTC Freeze Frame detail sheet and side-by-side live sensor viewer
-- [ ] Complete Safe Clear Codes confirmation flow (warns about readiness monitors & clearing evidence before inspection)
+- [x] Complete guided check interactive step-by-step runner with live pass/warn/fail thresholds
+- [x] Complete DTC Freeze Frame detail sheet and side-by-side live sensor viewer
+- [x] Complete Safe Clear Codes confirmation flow (warns about readiness monitors & clearing evidence before inspection)
 - [ ] Add Vehicle Garage editor (auto-filled from VIN, custom nickname, fuel type, odometer, unit overrides)
 - [ ] Add tablet / Android Auto / landscape split-pane responsive layouts
 
