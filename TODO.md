@@ -55,12 +55,12 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] `ObdTransport` interface and stubs for BT Classic, BLE, USB Serial, and Wi-Fi TCP
 - [x] Android 12+ Bluetooth runtime permissions declared in `AndroidManifest.xml`
 - [x] Implement `BluetoothClassicTransport` with RFCOMM UUID discovery and clone-adapter insecure socket fallback
-- [ ] Implement `BleTransport` with Nordic UART / standard ELM327 BLE service & characteristic auto-detection + MTU negotiation
+- [x] Implement `BleTransport` with Nordic UART / standard ELM327 BLE service & characteristic auto-detection + MTU negotiation
 - [ ] Implement `UsbSerialTransport` using `usb-serial-for-android` (FTDI, CH340, CP210x, PL2303) with auto baud detection
 - [x] Implement `WifiTcpTransport` with low-latency socket options (`TCP_NODELAY`), connect timeout, and keepalive
 - [ ] Implement foreground service (`ObdSessionService`) for uninterrupted background logging with persistent notification
 - [ ] Implement 1-tap auto-connect remembering last successful adapter and matching VIN profile
-- [ ] Handle Bluetooth/USB permission prompts cleanly inside the connection sheet with clear troubleshooting hints
+- [x] Handle Bluetooth/USB permission prompts cleanly inside the connection sheet with clear troubleshooting hints
 
 ## Phase 5: Simplified Jetpack Compose UI & UX Flows
 - [x] High-contrast automotive Day/Night Material 3 theme
@@ -78,8 +78,8 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 
 ## Phase 6: Logging, Telemetry Export & Extensions
 - [ ] Persist sessions, snapshots, and DTC history locally (Room or SQLite via Rust)
-- [ ] Export recorded trips to CSV and JSON via Android Storage Access Framework
-- [ ] Generate shareable Vehicle Health Report PDF (VIN, timestamp, health score, DTCs, readiness, key snapshots)
+- [x] Export recorded trips to CSV via Android Storage Access Framework (JSON export still planned)
+- [x] Shareable Vehicle Health Report summary (plain-text share sheet; PDF export still planned)
 - [ ] Optional Home Assistant / MQTT / webhook telemetry publisher (replacing AndrOBD's APK plugin IPC with lightweight config)
 - [ ] Optional GPS speed/altitude/route correlation with explicit opt-in permission
 
