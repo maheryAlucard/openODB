@@ -100,17 +100,18 @@ fun SmartFinderScreen(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = hit.title,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 AssistChip(
                                     onClick = {},
-                                    label = { Text(hit.matchReason) },
+                                    label = { Text(hit.matchReason, maxLines = 1) },
                                 )
                             }
                             Text(hit.subtitle, style = MaterialTheme.typography.bodySmall)
