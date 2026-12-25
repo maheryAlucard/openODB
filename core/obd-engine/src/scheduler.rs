@@ -50,6 +50,10 @@ impl AdaptiveScheduler {
         self.subs.remove(&pid);
     }
 
+    pub fn clear(&mut self) {
+        self.subs.clear();
+    }
+
     pub fn mark_polled(&mut self, pids: &[u8], now_ms: u64) {
         for pid in pids {
             if let Some(sub) = self.subs.get_mut(pid) {

@@ -12,7 +12,9 @@ use obd_catalog::{
 };
 use obd_elm327::{Elm327Driver, ElmError, ElmState, MAX_MODE01_BATCH_SIZE};
 use obd_engine::{
-    AdaptiveScheduler, PollPriority, Sample, TelemetryRingBuffer, Transport, TransportError,
+    all_tuner_profiles, apply_tuner_profile, AccelMetric, AccelRunResult, AdaptiveScheduler,
+    DynoPoint, DynoPullSummary, PerformanceTracker, PollPriority, Sample, TelemetryRingBuffer,
+    Transport, TransportError, TunerLogProfile, TunerProfileId, VehicleDynamics, VirtualDyno,
 };
 use obd_protocol::{
     decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_mode06_results,
@@ -72,6 +74,8 @@ pub struct OpenObdCore {
     scheduler: AdaptiveScheduler,
     finder: SmartFinder,
     history: HashMap<u8, TelemetryRingBuffer>,
+    performance: PerformanceTracker,
+    dyno: VirtualDyno,
     transport: Option<Box<dyn Transport>>,
     ring_capacity: usize,
 }
@@ -89,6 +93,8 @@ impl OpenObdCore {
             scheduler: AdaptiveScheduler::new(),
             finder: SmartFinder::new(),
             history: HashMap::new(),
+            performance: PerformanceTracker::new(),
+            dyno: VirtualDyno::new(VehicleDynamics::default()),
             transport: None,
             ring_capacity: DEFAULT_RING_CAPACITY,
         }
@@ -149,6 +155,50 @@ impl OpenObdCore {
 
     pub fn unsubscribe_pid(&mut self, pid: u8) {
         self.scheduler.unsubscribe(pid);
+    }
+
+    pub fn apply_tuner_profile(&mut self, profile: TunerProfileId) -> TunerLogProfile {
+        let applied = apply_tuner_profile(&mut self.scheduler, profile);
+        for &(pid, _) in applied.pids {
+            self.history
+                .entry(pid)
+                .or_insert_with(|| TelemetryRingBuffer::new(self.ring_capacity));
+        }
+        applied
+    }
+
+    pub fn update_performance(&mut self, timestamp_ms: u64, speed_kmh: f64) -> Vec<AccelRunResult> {
+        self.performance.update(timestamp_ms, speed_kmh)
+    }
+
+    pub fn best_performance_runs(&self) -> Vec<AccelRunResult> {
+        self.performance.best_results()
+    }
+
+    pub fn reset_performance(&mut self) {
+        self.performance.clear_all();
+    }
+
+    pub fn configure_virtual_dyno(&mut self, dynamics: VehicleDynamics) {
+        self.dyno.set_dynamics(dynamics);
+    }
+
+    pub fn update_virtual_dyno(
+        &mut self,
+        timestamp_ms: u64,
+        speed_kmh: f64,
+        rpm: f64,
+        throttle_pct: f64,
+    ) -> Option<DynoPullSummary> {
+        self.dyno.update(timestamp_ms, speed_kmh, rpm, throttle_pct)
+    }
+
+    pub fn finish_virtual_dyno_pull(&mut self) -> Option<DynoPullSummary> {
+        self.dyno.finish_pull()
+    }
+
+    pub fn last_virtual_dyno_pull(&self) -> Option<DynoPullSummary> {
+        self.dyno.last_pull().cloned()
     }
 
     /// Polls one prioritized batch of due Mode 01 PIDs and appends readings to ring buffers.
@@ -696,6 +746,173 @@ pub struct FfiMode06Test {
     pub passed: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiAccelMetric {
+    ZeroTo60Kmh,
+    ZeroTo100Kmh,
+    HundredTo200Kmh,
+    ZeroTo60Mph,
+    SixtyTo130Mph,
+    EighthMile,
+    QuarterMile,
+}
+
+impl From<AccelMetric> for FfiAccelMetric {
+    fn from(m: AccelMetric) -> Self {
+        match m {
+            AccelMetric::ZeroTo60Kmh => FfiAccelMetric::ZeroTo60Kmh,
+            AccelMetric::ZeroTo100Kmh => FfiAccelMetric::ZeroTo100Kmh,
+            AccelMetric::HundredTo200Kmh => FfiAccelMetric::HundredTo200Kmh,
+            AccelMetric::ZeroTo60Mph => FfiAccelMetric::ZeroTo60Mph,
+            AccelMetric::SixtyTo130Mph => FfiAccelMetric::SixtyTo130Mph,
+            AccelMetric::EighthMile => FfiAccelMetric::EighthMile,
+            AccelMetric::QuarterMile => FfiAccelMetric::QuarterMile,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiAccelRunResult {
+    pub metric: FfiAccelMetric,
+    pub elapsed_ms: u64,
+    pub start_speed_kmh: f64,
+    pub end_speed_kmh: f64,
+    pub completed_at_ms: u64,
+}
+
+impl From<AccelRunResult> for FfiAccelRunResult {
+    fn from(r: AccelRunResult) -> Self {
+        Self {
+            metric: r.metric.into(),
+            elapsed_ms: r.elapsed_ms,
+            start_speed_kmh: r.start_speed_kmh,
+            end_speed_kmh: r.end_speed_kmh,
+            completed_at_ms: r.completed_at_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct FfiVehicleDynamics {
+    pub curb_weight_kg: f64,
+    pub drag_coefficient: f64,
+    pub frontal_area_m2: f64,
+    pub rolling_resistance: f64,
+    pub drivetrain_loss_pct: f64,
+    pub air_density_kg_m3: f64,
+    pub wot_throttle_threshold_pct: f64,
+}
+
+impl From<FfiVehicleDynamics> for VehicleDynamics {
+    fn from(d: FfiVehicleDynamics) -> Self {
+        Self {
+            curb_weight_kg: d.curb_weight_kg,
+            drag_coefficient: d.drag_coefficient,
+            frontal_area_m2: d.frontal_area_m2,
+            rolling_resistance: d.rolling_resistance,
+            drivetrain_loss_pct: d.drivetrain_loss_pct,
+            air_density_kg_m3: d.air_density_kg_m3,
+            wot_throttle_threshold_pct: d.wot_throttle_threshold_pct,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDynoPoint {
+    pub timestamp_ms: u64,
+    pub rpm: f64,
+    pub speed_kmh: f64,
+    pub wheel_hp: f64,
+    pub crank_hp: f64,
+    pub wheel_torque_nm: f64,
+    pub crank_torque_nm: f64,
+}
+
+impl From<DynoPoint> for FfiDynoPoint {
+    fn from(p: DynoPoint) -> Self {
+        Self {
+            timestamp_ms: p.timestamp_ms,
+            rpm: p.rpm,
+            speed_kmh: p.speed_kmh,
+            wheel_hp: p.wheel_hp,
+            crank_hp: p.crank_hp,
+            wheel_torque_nm: p.wheel_torque_nm,
+            crank_torque_nm: p.crank_torque_nm,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDynoPullSummary {
+    pub peak_wheel_hp: f64,
+    pub peak_wheel_hp_rpm: f64,
+    pub peak_crank_hp: f64,
+    pub peak_wheel_torque_nm: f64,
+    pub peak_torque_rpm: f64,
+    pub peak_crank_torque_nm: f64,
+    pub points: Vec<FfiDynoPoint>,
+}
+
+impl From<DynoPullSummary> for FfiDynoPullSummary {
+    fn from(s: DynoPullSummary) -> Self {
+        Self {
+            peak_wheel_hp: s.peak_wheel_hp,
+            peak_wheel_hp_rpm: s.peak_wheel_hp_rpm,
+            peak_crank_hp: s.peak_crank_hp,
+            peak_wheel_torque_nm: s.peak_wheel_torque_nm,
+            peak_torque_rpm: s.peak_torque_rpm,
+            peak_crank_torque_nm: s.peak_crank_torque_nm,
+            points: s.points.into_iter().map(FfiDynoPoint::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiTunerProfileId {
+    TurboStagePull,
+    NaTimingFuel,
+    KnockFuelTrimHealth,
+}
+
+impl From<FfiTunerProfileId> for TunerProfileId {
+    fn from(id: FfiTunerProfileId) -> Self {
+        match id {
+            FfiTunerProfileId::TurboStagePull => TunerProfileId::TurboStagePull,
+            FfiTunerProfileId::NaTimingFuel => TunerProfileId::NaTimingFuel,
+            FfiTunerProfileId::KnockFuelTrimHealth => TunerProfileId::KnockFuelTrimHealth,
+        }
+    }
+}
+
+impl From<TunerProfileId> for FfiTunerProfileId {
+    fn from(id: TunerProfileId) -> Self {
+        match id {
+            TunerProfileId::TurboStagePull => FfiTunerProfileId::TurboStagePull,
+            TunerProfileId::NaTimingFuel => FfiTunerProfileId::NaTimingFuel,
+            TunerProfileId::KnockFuelTrimHealth => FfiTunerProfileId::KnockFuelTrimHealth,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiTunerLogProfile {
+    pub id: FfiTunerProfileId,
+    pub name: String,
+    pub description: String,
+    pub pid_list: Vec<u8>,
+}
+
+impl From<TunerLogProfile> for FfiTunerLogProfile {
+    fn from(p: TunerLogProfile) -> Self {
+        Self {
+            id: p.id.into(),
+            name: p.name.to_string(),
+            description: p.description.to_string(),
+            pid_list: p.pids.iter().map(|&(pid, _)| pid).collect(),
+        }
+    }
+}
+
 fn describe_mode06_test(mid: u8, tid: u8) -> (&'static str, &'static str) {
     let monitor = match mid {
         0x01 => "O2 Sensor Monitor (B1S1)",
@@ -968,6 +1185,73 @@ impl ObdEngineHandle {
             })
             .map_err(FfiError::from)
     }
+
+    pub fn tuner_profiles(&self) -> Vec<FfiTunerLogProfile> {
+        all_tuner_profiles()
+            .into_iter()
+            .map(FfiTunerLogProfile::from)
+            .collect()
+    }
+
+    pub fn apply_tuner_profile(&self, profile: FfiTunerProfileId) -> FfiTunerLogProfile {
+        let mut core = self.inner.lock().expect("engine mutex poisoned");
+        core.apply_tuner_profile(profile.into()).into()
+    }
+
+    pub fn update_performance(&self, timestamp_ms: u64, speed_kmh: f64) -> Vec<FfiAccelRunResult> {
+        let Ok(mut core) = self.inner.lock() else {
+            return Vec::new();
+        };
+        core.update_performance(timestamp_ms, speed_kmh)
+            .into_iter()
+            .map(FfiAccelRunResult::from)
+            .collect()
+    }
+
+    pub fn best_performance_runs(&self) -> Vec<FfiAccelRunResult> {
+        let Ok(core) = self.inner.lock() else {
+            return Vec::new();
+        };
+        core.best_performance_runs()
+            .into_iter()
+            .map(FfiAccelRunResult::from)
+            .collect()
+    }
+
+    pub fn reset_performance(&self) {
+        if let Ok(mut core) = self.inner.lock() {
+            core.reset_performance();
+        }
+    }
+
+    pub fn configure_virtual_dyno(&self, dynamics: FfiVehicleDynamics) {
+        if let Ok(mut core) = self.inner.lock() {
+            core.configure_virtual_dyno(dynamics.into());
+        }
+    }
+
+    pub fn update_virtual_dyno(
+        &self,
+        timestamp_ms: u64,
+        speed_kmh: f64,
+        rpm: f64,
+        throttle_pct: f64,
+    ) -> Option<FfiDynoPullSummary> {
+        let mut core = self.inner.lock().ok()?;
+        core.update_virtual_dyno(timestamp_ms, speed_kmh, rpm, throttle_pct)
+            .map(FfiDynoPullSummary::from)
+    }
+
+    pub fn finish_virtual_dyno_pull(&self) -> Option<FfiDynoPullSummary> {
+        let mut core = self.inner.lock().ok()?;
+        core.finish_virtual_dyno_pull()
+            .map(FfiDynoPullSummary::from)
+    }
+
+    pub fn last_virtual_dyno_pull(&self) -> Option<FfiDynoPullSummary> {
+        let core = self.inner.lock().ok()?;
+        core.last_virtual_dyno_pull().map(FfiDynoPullSummary::from)
+    }
 }
 
 #[cfg(test)]
@@ -1176,5 +1460,58 @@ mod tests {
                 spec.short_name
             );
         }
+    }
+
+    #[test]
+    fn ffi_exposes_performance_virtual_dyno_and_tuner_profiles() {
+        let handle = ObdEngineHandle::new();
+
+        let profiles = handle.tuner_profiles();
+        assert_eq!(profiles.len(), 3);
+        let applied = handle.apply_tuner_profile(FfiTunerProfileId::TurboStagePull);
+        assert_eq!(applied.id, FfiTunerProfileId::TurboStagePull);
+        assert!(applied.pid_list.contains(&0x0B));
+        assert!(applied.pid_list.contains(&0x44));
+
+        // Acceleration timer run: 0 -> 100 km/h in 5000ms
+        assert!(handle.update_performance(0, 0.0).is_empty());
+        assert!(handle.update_performance(2000, 40.0).is_empty());
+        let done = handle.update_performance(5000, 100.0);
+        assert!(done
+            .iter()
+            .any(|r| r.metric == FfiAccelMetric::ZeroTo60Kmh && r.elapsed_ms == 3000));
+        assert!(done
+            .iter()
+            .any(|r| r.metric == FfiAccelMetric::ZeroTo100Kmh && r.elapsed_ms == 5000));
+        assert!(!handle.best_performance_runs().is_empty());
+        handle.reset_performance();
+        assert!(handle.best_performance_runs().is_empty());
+
+        // Virtual dyno pull
+        handle.configure_virtual_dyno(FfiVehicleDynamics {
+            curb_weight_kg: 1450.0,
+            drag_coefficient: 0.29,
+            frontal_area_m2: 2.15,
+            rolling_resistance: 0.015,
+            drivetrain_loss_pct: 15.0,
+            air_density_kg_m3: 1.225,
+            wot_throttle_threshold_pct: 75.0,
+        });
+        assert!(handle.update_virtual_dyno(0, 60.0, 3000.0, 95.0).is_none());
+        assert!(handle
+            .update_virtual_dyno(1000, 75.0, 3800.0, 98.0)
+            .is_none());
+        assert!(handle
+            .update_virtual_dyno(2000, 90.0, 4600.0, 100.0)
+            .is_none());
+        assert!(handle
+            .update_virtual_dyno(3000, 105.0, 5400.0, 100.0)
+            .is_none());
+        let pull = handle
+            .finish_virtual_dyno_pull()
+            .expect("expected dyno pull summary");
+        assert_eq!(pull.points.len(), 3);
+        assert!(pull.peak_wheel_hp > 0.0);
+        assert!(handle.last_virtual_dyno_pull().is_some());
     }
 }

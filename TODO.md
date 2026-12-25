@@ -91,7 +91,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Add ProGuard/R8 release rules, signing setup, crash-free offline diagnostics, and F-Droid / Play Store release checklist (`RELEASE_CHECKLIST.md`)
 
 ## Phase 8: Tuning Companion & Performance Telemetry (Standard OBD-II / ELM327)
-- [ ] **Step 8.1 — Tuning & Performance Engine (`obd-engine` + `obd-ffi`)**:
+- [x] **Step 8.1 — Tuning & Performance Engine (`obd-engine` + `obd-ffi`)**:
   - Add `PerformanceTracker` in `core/obd-engine` for acceleration timers (`0–60 km/h`, `0–100 km/h`, `100–200 km/h`, `0–60 mph`, `60–130 mph`, `1/8 mile`, `1/4 mile` ET & trap speed) with automatic launch and rolling-start detection
   - Add `VirtualDyno` estimator in `core/obd-engine` computing smoothed WHP & torque curves (Nm / lb-ft) from speed/RPM + vehicle weight, aero, and drivetrain loss, with WOT pull detection
   - Add `TunerLogProfile` presets (Turbo Stage 1/2 Pull, NA Timing & Fueling, Knock & Fuel Trim Health) configuring `AdaptiveScheduler` for max sample rate on tuning-critical PIDs
