@@ -11,6 +11,11 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
 
 [dependencies]
 obd-protocol = { path = "../obd-protocol" }
@@ -19,4 +24,4 @@ obd-catalog = { path = "../obd-catalog" }
 obd-search = { path = "../obd-search" }
 obd-engine = { path = "../obd-engine" }
 obd-sim = { path = "../obd-sim" }
-uniffi = { version = "0.28", features = ["cli"] }
+uniffi = "0.28"

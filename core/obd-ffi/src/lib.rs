@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use obd_catalog::{all_guided_checks, find_dtc, find_pid, DtcSeverity};
 use obd_elm327::{Elm327Driver, ElmError, ElmState, MAX_MODE01_BATCH_SIZE};
-use obd_engine::{AdaptiveScheduler, PollPriority, Sample, TelemetryRingBuffer, Transport};
+use obd_engine::{
+    AdaptiveScheduler, PollPriority, Sample, TelemetryRingBuffer, Transport, TransportError,
+};
 use obd_protocol::{
     decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_readiness_status,
     decode_supported_pids, decode_vin, extract_iso_tp_payload, DtcStatus, PidValue,
@@ -600,6 +602,24 @@ pub struct FfiFreezeFrame {
     pub speed_kmh: Option<f64>,
 }
 
+/// Callback interface implemented by Android (Kotlin) / iOS (Swift) transports.
+#[uniffi::export(callback_interface)]
+pub trait FfiTransport: Send + Sync {
+    fn send_command(&self, cmd: String) -> Result<String, FfiError>;
+}
+
+struct CallbackTransportAdapter {
+    inner: Box<dyn FfiTransport>,
+}
+
+impl Transport for CallbackTransportAdapter {
+    fn send_command(&mut self, cmd: &str) -> Result<String, TransportError> {
+        self.inner
+            .send_command(cmd.to_string())
+            .map_err(|e| TransportError::Io(e.to_string()))
+    }
+}
+
 /// Thread-safe handle exported over UniFFI to Kotlin / Swift.
 #[derive(uniffi::Object)]
 pub struct ObdEngineHandle {
@@ -629,6 +649,15 @@ impl ObdEngineHandle {
             .lock()
             .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
         core.connect_simulator_scenario(scenario.into())
+            .map_err(FfiError::from)
+    }
+
+    pub fn connect_external(&self, transport: Box<dyn FfiTransport>) -> Result<String, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.connect_transport(Box::new(CallbackTransportAdapter { inner: transport }))
             .map_err(FfiError::from)
     }
 
@@ -941,5 +970,33 @@ mod tests {
         let readings = core.poll_once(0).unwrap();
         assert_eq!(readings.len(), 2);
         assert!(!core.driver.capabilities().supports_batching);
+    }
+
+    struct MockFfiTransport {
+        ecu: Mutex<VirtualEcuTransport>,
+    }
+
+    impl FfiTransport for MockFfiTransport {
+        fn send_command(&self, cmd: String) -> Result<String, FfiError> {
+            self.ecu
+                .lock()
+                .map_err(|_| FfiError::from("mock mutex poisoned".to_string()))?
+                .send_command(&cmd)
+                .map_err(|e| FfiError::from(e.to_string()))
+        }
+    }
+
+    #[test]
+    fn ffi_handle_connects_external_transport_callback() {
+        let handle = ObdEngineHandle::new();
+        let vin = handle
+            .connect_external(Box::new(MockFfiTransport {
+                ecu: Mutex::new(VirtualEcuTransport::with_scenario(SimScenario::HealthyCruise)),
+            }))
+            .unwrap();
+        assert_eq!(vin, "1HGCM82633A004352");
+        assert_eq!(handle.state(), FfiElmState::Ready);
+        let readiness = handle.read_readiness().unwrap();
+        assert!(!readiness.mil_on);
     }
 }

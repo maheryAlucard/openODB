@@ -32,7 +32,7 @@ try {
     }
 
     Write-Host "Generating Kotlin UniFFI bindings into $BindingsOutDir..." -ForegroundColor Cyan
-    cargo run -p obd-ffi --bin uniffi-bindgen -- generate --library $HostLib --language kotlin --out-dir $BindingsOutDir
+    cargo run -p obd-ffi --features bindgen --bin uniffi-bindgen -- generate --library $HostLib --language kotlin --out-dir $BindingsOutDir
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $BuildArgs = @(
