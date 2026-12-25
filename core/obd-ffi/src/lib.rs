@@ -10,10 +10,11 @@ use obd_catalog::{all_guided_checks, find_dtc, find_pid, DtcSeverity};
 use obd_elm327::{Elm327Driver, ElmState, MAX_MODE01_BATCH_SIZE};
 use obd_engine::{AdaptiveScheduler, PollPriority, Sample, TelemetryRingBuffer, Transport};
 use obd_protocol::{
-    decode_dtcs, decode_mode01_stream, decode_vin, extract_iso_tp_payload, DtcStatus, PidValue,
+    decode_dtcs, decode_mode01_stream, decode_readiness_status, decode_supported_pids, decode_vin,
+    extract_iso_tp_payload, DtcStatus, PidValue, ReadinessStatus,
 };
 use obd_search::{SearchHit, SearchKind, SmartFinder};
-use obd_sim::VirtualEcuTransport;
+use obd_sim::{SimScenario, VirtualEcuTransport};
 
 uniffi::setup_scaffolding!();
 
@@ -69,7 +70,12 @@ impl OpenObdCore {
 
     /// Connects to the built-in virtual ECU and runs the standard ELM327 init sequence.
     pub fn connect_simulator(&mut self) -> Result<String, String> {
-        self.connect_transport(Box::new(VirtualEcuTransport::new()))
+        self.connect_simulator_scenario(SimScenario::Cylinder1Misfire)
+    }
+
+    /// Connects to the built-in virtual ECU configured with a specific diagnostic scenario.
+    pub fn connect_simulator_scenario(&mut self, scenario: SimScenario) -> Result<String, String> {
+        self.connect_transport(Box::new(VirtualEcuTransport::with_scenario(scenario)))
     }
 
     /// Connects any transport implementation and initializes the adapter.
@@ -185,6 +191,59 @@ impl OpenObdCore {
         let lines = self.driver.parse_response(&raw).map_err(|e| e.to_string())?;
         let payload = extract_iso_tp_payload(&lines).map_err(|e| e.to_string())?;
         decode_vin(&payload).map_err(|e| e.to_string())
+    }
+
+    /// Walks supported-PID bitmasks (`0100`, `0120`, `0140`, ...) to discover vehicle capabilities.
+    pub fn discover_supported_pids(&mut self) -> Result<Vec<u8>, String> {
+        let mut all = Vec::new();
+        let mut base: u8 = 0x00;
+        loop {
+            let cmd = format!("01{base:02X}");
+            let raw = self
+                .transport
+                .as_mut()
+                .ok_or_else(|| "not connected".to_string())?
+                .send_command(&cmd)
+                .map_err(|e| e.to_string())?;
+            let lines = match self.driver.parse_response(&raw) {
+                Ok(l) => l,
+                Err(_) => break,
+            };
+            let payload = extract_iso_tp_payload(&lines).map_err(|e| e.to_string())?;
+            if payload.len() < 6 || payload[0] != 0x41 || payload[1] != base {
+                break;
+            }
+            let chunk = decode_supported_pids(base, &payload[2..6]).map_err(|e| e.to_string())?;
+            let next_base = base.saturating_add(0x20);
+            let has_next = base <= 0xC0 && chunk.contains(&next_base);
+            for pid in chunk {
+                if !all.contains(&pid) {
+                    all.push(pid);
+                }
+            }
+            if !has_next {
+                break;
+            }
+            base = next_base;
+        }
+        all.sort_unstable();
+        Ok(all)
+    }
+
+    /// Queries Mode `01` PID `01` to decode MIL lamp state, stored DTC count, and monitor readiness.
+    pub fn read_readiness(&mut self) -> Result<ReadinessStatus, String> {
+        let raw = self
+            .transport
+            .as_mut()
+            .ok_or_else(|| "not connected".to_string())?
+            .send_command("0101")
+            .map_err(|e| e.to_string())?;
+        let lines = self.driver.parse_response(&raw).map_err(|e| e.to_string())?;
+        let payload = extract_iso_tp_payload(&lines).map_err(|e| e.to_string())?;
+        if payload.len() < 6 || payload[0] != 0x41 || payload[1] != 0x01 {
+            return Err("invalid Mode 01 PID 01 readiness response".to_string());
+        }
+        decode_readiness_status(&payload[2..6]).map_err(|e| e.to_string())
     }
 
     /// Scans Mode 03 (Active), Mode 07 (Pending), and Mode 0A (Permanent) DTCs enriched with catalog metadata.
@@ -409,6 +468,43 @@ pub struct FfiGuidedCheck {
     pub pids_to_monitor: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSimScenario {
+    HealthyCruise,
+    Overheating,
+    Cylinder1Misfire,
+    WeakAlternator,
+    LeanFuelTrim,
+}
+
+impl From<FfiSimScenario> for SimScenario {
+    fn from(s: FfiSimScenario) -> Self {
+        match s {
+            FfiSimScenario::HealthyCruise => SimScenario::HealthyCruise,
+            FfiSimScenario::Overheating => SimScenario::Overheating,
+            FfiSimScenario::Cylinder1Misfire => SimScenario::Cylinder1Misfire,
+            FfiSimScenario::WeakAlternator => SimScenario::WeakAlternator,
+            FfiSimScenario::LeanFuelTrim => SimScenario::LeanFuelTrim,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiMonitorStatus {
+    pub name: String,
+    pub supported: bool,
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiReadinessStatus {
+    pub mil_on: bool,
+    pub dtc_count: u8,
+    pub ready_count: u8,
+    pub supported_count: u8,
+    pub monitors: Vec<FfiMonitorStatus>,
+}
+
 /// Thread-safe handle exported over UniFFI to Kotlin / Swift.
 #[derive(uniffi::Object)]
 pub struct ObdEngineHandle {
@@ -430,6 +526,48 @@ impl ObdEngineHandle {
             .lock()
             .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
         core.connect_simulator().map_err(FfiError::from)
+    }
+
+    pub fn connect_simulator_scenario(&self, scenario: FfiSimScenario) -> Result<String, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.connect_simulator_scenario(scenario.into())
+            .map_err(FfiError::from)
+    }
+
+    pub fn discover_supported_pids(&self) -> Result<Vec<u8>, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.discover_supported_pids().map_err(FfiError::from)
+    }
+
+    pub fn read_readiness(&self) -> Result<FfiReadinessStatus, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        let r = core.read_readiness().map_err(FfiError::from)?;
+        let ready_count = r.ready_count() as u8;
+        let supported_count = r.supported_count() as u8;
+        Ok(FfiReadinessStatus {
+            mil_on: r.mil_on,
+            dtc_count: r.dtc_count,
+            ready_count,
+            supported_count,
+            monitors: r
+                .monitors
+                .into_iter()
+                .map(|m| FfiMonitorStatus {
+                    name: m.name.to_string(),
+                    supported: m.supported,
+                    complete: m.complete,
+                })
+                .collect(),
+        })
     }
 
     pub fn disconnect(&self) {
@@ -620,5 +758,32 @@ mod tests {
 
         handle.disconnect();
         assert_eq!(handle.state(), FfiElmState::Disconnected);
+    }
+
+    #[test]
+    fn ffi_handle_supports_pid_discovery_readiness_and_scenarios() {
+        let handle = ObdEngineHandle::new();
+        let vin = handle
+            .connect_simulator_scenario(FfiSimScenario::Overheating)
+            .unwrap();
+        assert_eq!(vin, "1HGCM82633A004352");
+
+        let pids = handle.discover_supported_pids().unwrap();
+        assert!(pids.contains(&0x05));
+        assert!(pids.contains(&0x0C));
+        assert!(pids.contains(&0x42));
+
+        let readiness = handle.read_readiness().unwrap();
+        assert!(readiness.mil_on);
+        assert_eq!(readiness.dtc_count, 1);
+        assert!(readiness.supported_count >= 5);
+
+        handle
+            .connect_simulator_scenario(FfiSimScenario::HealthyCruise)
+            .unwrap();
+        let healthy = handle.read_readiness().unwrap();
+        assert!(!healthy.mil_on);
+        assert_eq!(healthy.dtc_count, 0);
+        assert_eq!(healthy.ready_count, healthy.supported_count);
     }
 }
