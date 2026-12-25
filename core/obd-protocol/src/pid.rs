@@ -1,5 +1,35 @@
 use std::fmt;
 
+use crate::dtc::{decode_dtc_pair, DtcStatus};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorStatus {
+    pub name: &'static str,
+    pub supported: bool,
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadinessStatus {
+    pub mil_on: bool,
+    pub dtc_count: u8,
+    pub compression_ignition: bool,
+    pub monitors: Vec<MonitorStatus>,
+}
+
+impl ReadinessStatus {
+    pub fn supported_count(&self) -> usize {
+        self.monitors.iter().filter(|m| m.supported).count()
+    }
+
+    pub fn ready_count(&self) -> usize {
+        self.monitors
+            .iter()
+            .filter(|m| m.supported && m.complete)
+            .count()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Pid {
     pub mode: u8,
@@ -160,6 +190,132 @@ pub fn decode_mode01_stream(payload: &[u8]) -> Result<Vec<(u8, PidValue, Unit)>,
     Ok(results)
 }
 
+/// Decodes a 4-byte supported-PID bitmask response for base PIDs `0x00`, `0x20`, `0x40`,
+/// `0x60`, `0x80`, `0xA0`, or `0xC0`.
+///
+/// MSB of `data[0]` corresponds to `base_pid + 1`, and LSB of `data[3]` corresponds to
+/// `base_pid + 32`.
+pub fn decode_supported_pids(base_pid: u8, data: &[u8]) -> Result<Vec<u8>, PidError> {
+    if data.len() < 4 {
+        return Err(PidError::TruncatedPayload {
+            pid: base_pid,
+            expected: 4,
+            got: data.len(),
+        });
+    }
+    let mut supported = Vec::new();
+    for (byte_idx, &byte) in data[..4].iter().enumerate() {
+        for bit in 0..8 {
+            if (byte & (1 << (7 - bit))) != 0 {
+                let offset = (byte_idx * 8 + bit + 1) as u8;
+                supported.push(base_pid.saturating_add(offset));
+            }
+        }
+    }
+    Ok(supported)
+}
+
+/// Decodes Mode `01` PID `01` (Monitor status since DTCs cleared) from its 4 data bytes.
+pub fn decode_readiness_status(data: &[u8]) -> Result<ReadinessStatus, PidError> {
+    if data.len() < 4 {
+        return Err(PidError::TruncatedPayload {
+            pid: 0x01,
+            expected: 4,
+            got: data.len(),
+        });
+    }
+    let a = data[0];
+    let b = data[1];
+    let c = data[2];
+    let d = data[3];
+
+    let mil_on = (a & 0x80) != 0;
+    let dtc_count = a & 0x7F;
+    let compression_ignition = (b & 0x08) != 0;
+
+    let mut monitors = vec![
+        MonitorStatus {
+            name: "Misfire",
+            supported: (b & 0x01) != 0,
+            complete: (b & 0x10) == 0,
+        },
+        MonitorStatus {
+            name: "Fuel System",
+            supported: (b & 0x02) != 0,
+            complete: (b & 0x20) == 0,
+        },
+        MonitorStatus {
+            name: "Components",
+            supported: (b & 0x04) != 0,
+            complete: (b & 0x40) == 0,
+        },
+    ];
+
+    let non_cont: [(&'static str, u8); 8] = if compression_ignition {
+        [
+            ("NMHC Catalyst", 0),
+            ("NOx/SCR Monitor", 1),
+            ("Boost Pressure", 3),
+            ("Exhaust Gas Sensor", 5),
+            ("PM Filter", 6),
+            ("EGR/VVT System", 7),
+            ("Reserved 2", 2),
+            ("Reserved 4", 4),
+        ]
+    } else {
+        [
+            ("Catalyst", 0),
+            ("Heated Catalyst", 1),
+            ("Evaporative System", 2),
+            ("Secondary Air", 3),
+            ("A/C Refrigerant", 4),
+            ("Oxygen Sensor", 5),
+            ("O2 Sensor Heater", 6),
+            ("EGR/VVT System", 7),
+        ]
+    };
+
+    for (name, bit) in non_cont {
+        if name.starts_with("Reserved") {
+            continue;
+        }
+        let mask = 1u8 << bit;
+        monitors.push(MonitorStatus {
+            name,
+            supported: (c & mask) != 0,
+            complete: (d & mask) == 0,
+        });
+    }
+
+    Ok(ReadinessStatus {
+        mil_on,
+        dtc_count,
+        compression_ignition,
+        monitors,
+    })
+}
+
+/// Decodes a single Mode `02` freeze-frame PID from its data bytes (without `42 <pid> <frame>`).
+///
+/// PID `0x02` decodes the triggering 2-byte DTC code; all other supported PIDs reuse Mode `01`
+/// scaling formulas.
+pub fn decode_mode02_pid(pid: u8, data: &[u8]) -> Result<(PidValue, Unit), PidError> {
+    if pid == 0x02 {
+        if data.len() < 2 {
+            return Err(PidError::TruncatedPayload {
+                pid,
+                expected: 2,
+                got: data.len(),
+            });
+        }
+        let code = decode_dtc_pair(data[0], data[1], DtcStatus::Active)
+            .map(|d| d.code)
+            .unwrap_or_else(|| "NONE".to_string());
+        return Ok((PidValue::Text(code), Unit::Raw));
+    }
+    decode_mode01_pid(pid, data)
+}
+
 /// Decodes a Mode 09 PID 02 response payload (`49 02 01 <17 ASCII bytes>`) into a VIN string.
 pub fn decode_vin(payload: &[u8]) -> Result<String, PidError> {
     if payload.len() < 2 || payload[0] != 0x49 {
@@ -235,5 +391,40 @@ mod tests {
         let mut payload = vec![0x49, 0x02, 0x01];
         payload.extend_from_slice(b"1HGCM82633A004352");
         assert_eq!(decode_vin(&payload).unwrap(), "1HGCM82633A004352");
+    }
+
+    #[test]
+    fn decodes_supported_pid_bitmask() {
+        // Supports 0x01, 0x04, 0x05, 0x0C, 0x20
+        let data = [0x98, 0x10, 0x00, 0x01];
+        let pids = decode_supported_pids(0x00, &data).unwrap();
+        assert_eq!(pids, vec![0x01, 0x04, 0x05, 0x0C, 0x20]);
+
+        let next = decode_supported_pids(0x20, &[0x00, 0x02, 0x00, 0x00]).unwrap();
+        assert_eq!(next, vec![0x2F]);
+    }
+
+    #[test]
+    fn decodes_readiness_status_spark_ignition() {
+        // MIL ON, 2 DTCs; Misfire/Fuel/Components supported, Fuel incomplete;
+        // Catalyst + O2 Sensor supported, Catalyst incomplete
+        let data = [0x82, 0x27, 0x21, 0x01];
+        let status = decode_readiness_status(&data).unwrap();
+        assert!(status.mil_on);
+        assert_eq!(status.dtc_count, 2);
+        assert!(!status.compression_ignition);
+        assert_eq!(status.supported_count(), 5);
+        assert_eq!(status.ready_count(), 3);
+    }
+
+    #[test]
+    fn decodes_mode02_freeze_frame_dtc_and_sensor() {
+        let (dtc, unit) = decode_mode02_pid(0x02, &[0x03, 0x01]).unwrap();
+        assert_eq!(dtc, PidValue::Text("P0301".to_string()));
+        assert_eq!(unit, Unit::Raw);
+
+        let (temp, unit) = decode_mode02_pid(0x05, &[0x82]).unwrap();
+        assert_eq!(temp, PidValue::Number(90.0));
+        assert_eq!(unit, Unit::Celsius);
     }
 }

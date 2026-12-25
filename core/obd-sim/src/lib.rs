@@ -3,15 +3,32 @@
 use obd_engine::{Transport, TransportError};
 use obd_protocol::parse_hex_bytes;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimScenario {
+    HealthyCruise,
+    Overheating,
+    Cylinder1Misfire,
+    WeakAlternator,
+    LeanFuelTrim,
+}
+
+const SUPPORTED_MODE01_PIDS: &[u8] = &[
+    0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x20, 0x2F, 0x33,
+    0x40, 0x42,
+];
+
 #[derive(Debug, Clone)]
 pub struct VirtualEcuTransport {
     tick: u64,
     vin: String,
+    scenario: SimScenario,
     active_dtcs: Vec<[u8; 2]>,
     pending_dtcs: Vec<[u8; 2]>,
     permanent_dtcs: Vec<[u8; 2]>,
     coolant_base_c: f64,
     voltage_v: f64,
+    stft_base_pct: f64,
+    ltft_base_pct: f64,
 }
 
 impl Default for VirtualEcuTransport {
@@ -23,28 +40,127 @@ impl Default for VirtualEcuTransport {
 impl VirtualEcuTransport {
     /// Creates a simulated ECU with realistic cruising telemetry and sample DTCs (`P0301`, `P0420`).
     pub fn new() -> Self {
-        Self {
+        Self::with_scenario(SimScenario::Cylinder1Misfire)
+    }
+
+    pub fn with_scenario(scenario: SimScenario) -> Self {
+        let mut ecu = Self {
             tick: 0,
             vin: "1HGCM82633A004352".to_string(),
-            active_dtcs: vec![[0x03, 0x01], [0x04, 0x20]],
-            pending_dtcs: vec![[0x01, 0x71]],
-            permanent_dtcs: vec![[0x03, 0x01]],
+            scenario,
+            active_dtcs: Vec::new(),
+            pending_dtcs: Vec::new(),
+            permanent_dtcs: Vec::new(),
             coolant_base_c: 92.0,
             voltage_v: 14.1,
+            stft_base_pct: 0.0,
+            ltft_base_pct: 3.5,
+        };
+        ecu.set_scenario(scenario);
+        ecu
+    }
+
+    pub fn scenario(&self) -> SimScenario {
+        self.scenario
+    }
+
+    pub fn set_scenario(&mut self, scenario: SimScenario) {
+        self.scenario = scenario;
+        match scenario {
+            SimScenario::HealthyCruise => {
+                self.active_dtcs = Vec::new();
+                self.pending_dtcs = Vec::new();
+                self.permanent_dtcs = Vec::new();
+                self.coolant_base_c = 90.0;
+                self.voltage_v = 14.2;
+                self.stft_base_pct = 0.5;
+                self.ltft_base_pct = 1.8;
+            }
+            SimScenario::Overheating => {
+                self.active_dtcs = vec![[0x02, 0x17]]; // P0217
+                self.pending_dtcs = vec![[0x01, 0x18]]; // P0118
+                self.permanent_dtcs = vec![[0x02, 0x17]];
+                self.coolant_base_c = 112.0;
+                self.voltage_v = 13.8;
+                self.stft_base_pct = -1.5;
+                self.ltft_base_pct = 2.0;
+            }
+            SimScenario::Cylinder1Misfire => {
+                self.active_dtcs = vec![[0x03, 0x01], [0x04, 0x20]]; // P0301, P0420
+                self.pending_dtcs = vec![[0x01, 0x71]]; // P0171
+                self.permanent_dtcs = vec![[0x03, 0x01]];
+                self.coolant_base_c = 92.0;
+                self.voltage_v = 14.1;
+                self.stft_base_pct = 0.0;
+                self.ltft_base_pct = 3.5;
+            }
+            SimScenario::WeakAlternator => {
+                self.active_dtcs = vec![[0x05, 0x62]]; // P0562
+                self.pending_dtcs = vec![[0xC1, 0x00]]; // U0100
+                self.permanent_dtcs = Vec::new();
+                self.coolant_base_c = 88.0;
+                self.voltage_v = 11.7;
+                self.stft_base_pct = 1.0;
+                self.ltft_base_pct = 2.5;
+            }
+            SimScenario::LeanFuelTrim => {
+                self.active_dtcs = vec![[0x01, 0x71]]; // P0171
+                self.pending_dtcs = vec![[0x01, 0x74]]; // P0174
+                self.permanent_dtcs = vec![[0x01, 0x71]];
+                self.coolant_base_c = 94.0;
+                self.voltage_v = 14.0;
+                self.stft_base_pct = 18.0;
+                self.ltft_base_pct = 19.5;
+            }
         }
     }
 
-    pub fn with_dtcs(mut self, active: Vec<[u8; 2]>, pending: Vec<[u8; 2]>, permanent: Vec<[u8; 2]>) -> Self {
+    pub fn with_dtcs(
+        mut self,
+        active: Vec<[u8; 2]>,
+        pending: Vec<[u8; 2]>,
+        permanent: Vec<[u8; 2]>,
+    ) -> Self {
         self.active_dtcs = active;
         self.pending_dtcs = pending;
         self.permanent_dtcs = permanent;
         self
     }
 
+    fn encode_supported_bitmask(base_pid: u8) -> String {
+        let mut bytes = [0u8; 4];
+        for &pid in SUPPORTED_MODE01_PIDS {
+            if pid > base_pid && pid <= base_pid.saturating_add(32) {
+                let idx = (pid - base_pid - 1) as usize;
+                bytes[idx / 8] |= 1 << (7 - (idx % 8));
+            }
+        }
+        format!(
+            "{base_pid:02X}{:02X}{:02X}{:02X}{:02X}",
+            bytes[0], bytes[1], bytes[2], bytes[3]
+        )
+    }
+
+    fn encode_readiness(&self) -> String {
+        let count = (self.active_dtcs.len() as u8).min(127);
+        let mil = if count > 0 { 0x80 } else { 0x00 };
+        let a = mil | count;
+        // Spark ignition; Misfire + Fuel + Components supported (0x07).
+        // If active DTCs exist, Fuel monitor shows incomplete (0x20).
+        let b = if count > 0 { 0x27 } else { 0x07 };
+        // Non-continuous supported: Catalyst (0), Evap (2), O2 Sensor (5), O2 Heater (6), EGR (7) = 0xE5
+        let c = 0xE5;
+        // Incomplete: Catalyst (0) when active DTCs exist, else all complete (0x00)
+        let d = if count > 0 { 0x01 } else { 0x00 };
+        format!("01{a:02X}{b:02X}{c:02X}{d:02X}")
+    }
+
     fn encode_mode01_pid(&self, pid: u8) -> Option<String> {
         let phase = (self.tick as f64) * 0.25;
         let wave = phase.sin();
         match pid {
+            0x00 | 0x20 | 0x40 => Some(Self::encode_supported_bitmask(pid)),
+            0x01 => Some(self.encode_readiness()),
             0x04 => {
                 // Engine load %
                 let v = (38.0 + 18.0 * wave).clamp(0.0, 100.0);
@@ -59,13 +175,13 @@ impl VirtualEcuTransport {
             }
             0x06 => {
                 // Short-term fuel trim %
-                let v = (2.5 * wave).clamp(-100.0, 99.2);
+                let v = (self.stft_base_pct + 2.5 * wave).clamp(-100.0, 99.2);
                 let a = ((v * 128.0 / 100.0) + 128.0).round() as u8;
                 Some(format!("06{a:02X}"))
             }
             0x07 => {
                 // Long-term fuel trim %
-                let v = (3.5 + 1.0 * wave).clamp(-100.0, 99.2);
+                let v = (self.ltft_base_pct + 1.0 * wave).clamp(-100.0, 99.2);
                 let a = ((v * 128.0 / 100.0) + 128.0).round() as u8;
                 Some(format!("07{a:02X}"))
             }
@@ -133,6 +249,26 @@ impl VirtualEcuTransport {
         }
         format!("{out}\r>")
     }
+
+    fn handle_mode02(&self, cmd: &str) -> String {
+        let pid = &cmd[2..4];
+        match pid {
+            "02" => {
+                let [b1, b2] = self.active_dtcs.first().copied().unwrap_or([0x00, 0x00]);
+                format!("420200{b1:02X}{b2:02X}\r>")
+            }
+            "05" => {
+                let a = (self.coolant_base_c + 40.0).round().clamp(0.0, 255.0) as u8;
+                format!("420500{a:02X}\r>")
+            }
+            "0C" => {
+                let raw = (2100.0_f64 * 4.0).round() as u16;
+                format!("420C00{raw:04X}\r>")
+            }
+            "0D" => "420D0044\r>".to_string(),
+            _ => "NO DATA\r>".to_string(),
+        }
+    }
 }
 
 impl Transport for VirtualEcuTransport {
@@ -160,6 +296,7 @@ impl Transport for VirtualEcuTransport {
                 }
                 Ok(format!("{hex}\r>"))
             }
+            c if c.starts_with("02") && c.len() == 6 => Ok(self.handle_mode02(c)),
             c if c.starts_with("01") && c.len() >= 4 => {
                 let bytes = parse_hex_bytes(&c[2..])
                     .map_err(|e| TransportError::Io(e.to_string()))?;
@@ -185,7 +322,10 @@ impl Transport for VirtualEcuTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use obd_protocol::{decode_dtcs, decode_mode01_stream, decode_vin, normalize_response_lines};
+    use obd_protocol::{
+        decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_readiness_status,
+        decode_supported_pids, decode_vin, normalize_response_lines, PidValue,
+    };
 
     #[test]
     fn simulator_handles_init_polling_vin_and_dtc_clear() {
@@ -213,5 +353,40 @@ mod tests {
         let dtc_after = ecu.send_command("03").unwrap();
         let payload_after = parse_hex_bytes(&normalize_response_lines(&dtc_after)[0]).unwrap();
         assert!(decode_dtcs(0x03, &payload_after).is_empty());
+    }
+
+    #[test]
+    fn simulator_supports_pid_discovery_readiness_and_freeze_frame() {
+        let mut ecu = VirtualEcuTransport::with_scenario(SimScenario::Overheating);
+
+        let p00 = parse_hex_bytes(&normalize_response_lines(&ecu.send_command("0100").unwrap())[0])
+            .unwrap();
+        let list00 = decode_supported_pids(0x00, &p00[2..]).unwrap();
+        assert!(list00.contains(&0x05));
+        assert!(list00.contains(&0x0C));
+        assert!(list00.contains(&0x20));
+
+        let r01 = parse_hex_bytes(&normalize_response_lines(&ecu.send_command("0101").unwrap())[0])
+            .unwrap();
+        let readiness = decode_readiness_status(&r01[2..]).unwrap();
+        assert!(readiness.mil_on);
+        assert_eq!(readiness.dtc_count, 1);
+
+        let ff02 =
+            parse_hex_bytes(&normalize_response_lines(&ecu.send_command("020200").unwrap())[0])
+                .unwrap();
+        let (dtc, _) = decode_mode02_pid(0x02, &ff02[3..]).unwrap();
+        assert_eq!(dtc, PidValue::Text("P0217".to_string()));
+    }
+
+    #[test]
+    fn healthy_scenario_clears_mil_and_keeps_all_monitors_ready() {
+        let mut ecu = VirtualEcuTransport::with_scenario(SimScenario::HealthyCruise);
+        let r01 = parse_hex_bytes(&normalize_response_lines(&ecu.send_command("0101").unwrap())[0])
+            .unwrap();
+        let readiness = decode_readiness_status(&r01[2..]).unwrap();
+        assert!(!readiness.mil_on);
+        assert_eq!(readiness.dtc_count, 0);
+        assert_eq!(readiness.ready_count(), readiness.supported_count());
     }
 }
