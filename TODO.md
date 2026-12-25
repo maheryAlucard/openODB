@@ -9,7 +9,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Run `scripts/setup-android-rust.ps1` to install Android Rust targets and `cargo-ndk`
 - [x] Enable `uniffi` crate in `core/obd-ffi/Cargo.toml` and generate Kotlin bindings automatically during build
 - [x] Generate Gradle wrapper (`gradlew` / `gradlew.bat`) in `android/`
-- [ ] Add GitHub Actions CI workflow: `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`, and Android debug build
+- [x] Add GitHub Actions CI workflow: `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`, and Android debug build
 - [ ] Add `cargo-deny` / license audit config for clean MIT/Apache-2.0 dependency hygiene
 
 ## Phase 1: Rust OBD-II Protocol & ELM327/STN Core
@@ -54,10 +54,10 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 ## Phase 4: Android Transports & 1-Tap Auto-Connect
 - [x] `ObdTransport` interface and stubs for BT Classic, BLE, USB Serial, and Wi-Fi TCP
 - [x] Android 12+ Bluetooth runtime permissions declared in `AndroidManifest.xml`
-- [ ] Implement `BluetoothClassicTransport` with RFCOMM UUID discovery and clone-adapter insecure socket fallback
+- [x] Implement `BluetoothClassicTransport` with RFCOMM UUID discovery and clone-adapter insecure socket fallback
 - [ ] Implement `BleTransport` with Nordic UART / standard ELM327 BLE service & characteristic auto-detection + MTU negotiation
 - [ ] Implement `UsbSerialTransport` using `usb-serial-for-android` (FTDI, CH340, CP210x, PL2303) with auto baud detection
-- [ ] Implement `WifiTcpTransport` with low-latency socket options (`TCP_NODELAY`), connect timeout, and keepalive
+- [x] Implement `WifiTcpTransport` with low-latency socket options (`TCP_NODELAY`), connect timeout, and keepalive
 - [ ] Implement foreground service (`ObdSessionService`) for uninterrupted background logging with persistent notification
 - [ ] Implement 1-tap auto-connect remembering last successful adapter and matching VIN profile
 - [ ] Handle Bluetooth/USB permission prompts cleanly inside the connection sheet with clear troubleshooting hints
