@@ -12,9 +12,10 @@ use obd_catalog::{
 };
 use obd_elm327::{Elm327Driver, ElmError, ElmState, MAX_MODE01_BATCH_SIZE};
 use obd_engine::{
-    all_tuner_profiles, apply_tuner_profile, AccelMetric, AccelRunResult, AdaptiveScheduler,
-    DynoPoint, DynoPullSummary, PerformanceTracker, PollPriority, Sample, TelemetryRingBuffer,
-    Transport, TransportError, TunerLogProfile, TunerProfileId, VehicleDynamics, VirtualDyno,
+    all_tuner_profiles, apply_tuner_profile, export_tuner_csv, AccelMetric, AccelRunResult,
+    AdaptiveScheduler, DynoPoint, DynoPullSummary, PerformanceTracker, PollPriority, Sample,
+    TelemetryRingBuffer, Transport, TransportError, TunerLogProfile, TunerProfileId,
+    VehicleDynamics, VirtualDyno,
 };
 use obd_protocol::{
     decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_mode06_results,
@@ -285,6 +286,26 @@ impl OpenObdCore {
             .get(&pid)
             .map(|rb| rb.to_vec())
             .unwrap_or_default()
+    }
+
+    pub fn export_tuner_csv(&self, pids: &[u8], include_derived: bool) -> String {
+        let selected_pids: Vec<u8> = if pids.is_empty() {
+            let mut keys: Vec<u8> = self.history.keys().copied().collect();
+            keys.sort_unstable();
+            keys
+        } else {
+            pids.to_vec()
+        };
+
+        let owned: Vec<(u8, Vec<Sample>)> = selected_pids
+            .into_iter()
+            .filter_map(|pid| self.history.get(&pid).map(|rb| (pid, rb.to_vec())))
+            .collect();
+        let refs: Vec<(u8, &[Sample])> = owned
+            .iter()
+            .map(|(pid, samples)| (*pid, samples.as_slice()))
+            .collect();
+        export_tuner_csv(&refs, include_derived)
     }
 
     pub fn read_vin(&mut self) -> Result<String, String> {
@@ -696,6 +717,8 @@ pub enum FfiSimScenario {
     Cylinder1Misfire,
     WeakAlternator,
     LeanFuelTrim,
+    WotPull,
+    Stage1Boost,
 }
 
 impl From<FfiSimScenario> for SimScenario {
@@ -706,6 +729,8 @@ impl From<FfiSimScenario> for SimScenario {
             FfiSimScenario::Cylinder1Misfire => SimScenario::Cylinder1Misfire,
             FfiSimScenario::WeakAlternator => SimScenario::WeakAlternator,
             FfiSimScenario::LeanFuelTrim => SimScenario::LeanFuelTrim,
+            FfiSimScenario::WotPull => SimScenario::WotPull,
+            FfiSimScenario::Stage1Boost => SimScenario::Stage1Boost,
         }
     }
 }
@@ -1114,6 +1139,13 @@ impl ObdEngineHandle {
             .collect()
     }
 
+    pub fn export_tuner_csv(&self, pids: Vec<u8>, include_derived: bool) -> String {
+        let Ok(core) = self.inner.lock() else {
+            return String::new();
+        };
+        core.export_tuner_csv(&pids, include_derived)
+    }
+
     pub fn scan_dtcs(&self) -> Result<Vec<FfiDtcReport>, FfiError> {
         let mut core = self
             .inner
@@ -1513,5 +1545,35 @@ mod tests {
         assert_eq!(pull.points.len(), 3);
         assert!(pull.peak_wheel_hp > 0.0);
         assert!(handle.last_virtual_dyno_pull().is_some());
+    }
+
+    #[test]
+    fn ffi_exports_tuner_csv_for_stage1_boost_and_exposes_pre_post_tune_check() {
+        let handle = ObdEngineHandle::new();
+        handle
+            .connect_simulator_scenario(FfiSimScenario::Stage1Boost)
+            .unwrap();
+        let checks = handle.guided_checks();
+        assert!(checks.iter().any(|c| c.id == "pre_post_tune_health_check"));
+
+        let profile = handle.apply_tuner_profile(FfiTunerProfileId::TurboStagePull);
+        assert!(profile.pid_list.contains(&0x0B));
+        assert!(profile.pid_list.contains(&0x44));
+
+        for i in 0..10u64 {
+            handle.poll_once(i * 100).unwrap();
+        }
+
+        let csv = handle.export_tuner_csv(vec![0x0C, 0x0D, 0x0B, 0x44], true);
+        let mut lines = csv.lines();
+        let header = lines.next().expect("expected CSV header");
+        assert_eq!(
+            header,
+            "Time (s),RPM (rpm),Speed (km/h),MAP (kPa),Lambda (ratio),Boost (kPa),AFR (gas)"
+        );
+        assert!(lines.count() >= 1);
+
+        let all_csv = handle.export_tuner_csv(Vec::new(), true);
+        assert!(all_csv.lines().next().unwrap().contains("Boost (kPa)"));
     }
 }

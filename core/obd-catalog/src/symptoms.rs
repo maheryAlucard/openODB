@@ -383,6 +383,21 @@ const GUIDED_CHECKS: &[GuidedCheckSpec] = &[
         pids_to_monitor: &[0x0B, 0x33, 0x10, 0x70],
         dtc_modes_to_scan: &[0x03, 0x07],
     },
+    GuidedCheckSpec {
+        id: "pre_post_tune_health_check",
+        title: "Pre-Tune & Post-Tune Health Check",
+        summary:
+            "Verify zero misfire/fuel faults, tight fuel trims (±8%), stable voltage, and healthy boost/IAT before or after tuning.",
+        steps: &[
+            "Scan Mode 03/07/0A and confirm zero active or pending misfire, fuel, or boost fault codes.",
+            "Verify coolant is at operating temp (85–100°C) and voltage is 13.6–14.8V running (12.5V+ on a charger before flashing).",
+            "Check STFT and LTFT stay within ±8% at idle and steady cruise.",
+            "Confirm IAT is reasonable and KOEO MAP matches barometric pressure (95–105 kPa).",
+            "Run a controlled WOT pull with a Tuner Log profile and inspect Lambda/AFR, boost, and timing advance.",
+        ],
+        pids_to_monitor: &[0x06, 0x07, 0x05, 0x0F, 0x0B, 0x0E, 0x42, 0x44],
+        dtc_modes_to_scan: &[0x03, 0x07, 0x0A],
+    },
 ];
 
 pub fn all_symptoms() -> &'static [SymptomSpec] {

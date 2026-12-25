@@ -96,7 +96,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
   - Add `VirtualDyno` estimator in `core/obd-engine` computing smoothed WHP & torque curves (Nm / lb-ft) from speed/RPM + vehicle weight, aero, and drivetrain loss, with WOT pull detection
   - Add `TunerLogProfile` presets (Turbo Stage 1/2 Pull, NA Timing & Fueling, Knock & Fuel Trim Health) configuring `AdaptiveScheduler` for max sample rate on tuning-critical PIDs
   - Expose new types/APIs via `core/obd-ffi` with full Rust unit tests
-- [ ] **Step 8.2 — Tuner CSV Export, Pre/Post-Tune Health Check & WOT Simulator**:
+- [x] **Step 8.2 — Tuner CSV Export, Pre/Post-Tune Health Check & WOT Simulator**:
   - Add Datazap / MegaLogViewer-compatible wide-table CSV exporter with synchronized timestamp rows and tuner-standard headers
   - Add `Pre-Tune & Post-Tune Health Check` guided flow in `core/obd-catalog` (checks zero misfire/fuel DTCs, STFT/LTFT within `±8%`, battery voltage, coolant operating temp, IAT/boost sanity)
   - Add `WotPull` / `Stage1Boost` scenario preset in `core/obd-sim` for offline testing without a vehicle

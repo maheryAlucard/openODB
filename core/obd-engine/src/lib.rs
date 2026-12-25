@@ -1,6 +1,7 @@
 //! Transport abstraction, adaptive priority scheduler, reconnect backoff, signal filtering,
 //! performance timers, virtual dyno, CSV replay transport, and fixed-capacity ring buffers with LTTB downsampling.
 
+pub mod export;
 pub mod performance;
 pub mod reconnect;
 pub mod replay;
@@ -9,6 +10,7 @@ pub mod scheduler;
 pub mod signal;
 pub mod transport;
 
+pub use export::{export_tuner_csv, tuner_csv_header_for_pid};
 pub use performance::{
     all_tuner_profiles, apply_tuner_profile, tuner_profile, AccelMetric, AccelRunResult, DynoPoint,
     DynoPullSummary, PerformanceTracker, TunerLogProfile, TunerProfileId, VehicleDynamics,

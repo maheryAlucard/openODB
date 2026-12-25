@@ -10,11 +10,13 @@ pub enum SimScenario {
     Cylinder1Misfire,
     WeakAlternator,
     LeanFuelTrim,
+    WotPull,
+    Stage1Boost,
 }
 
 const SUPPORTED_MODE01_PIDS: &[u8] = &[
     0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x1F, 0x20, 0x21, 0x23,
-    0x2C, 0x2F, 0x31, 0x33, 0x3C, 0x40, 0x42, 0x43, 0x46, 0x5C,
+    0x2C, 0x2F, 0x31, 0x33, 0x3C, 0x40, 0x42, 0x43, 0x44, 0x46, 0x5C,
 ];
 
 #[derive(Debug, Clone)]
@@ -112,6 +114,15 @@ impl VirtualEcuTransport {
                 self.stft_base_pct = 18.0;
                 self.ltft_base_pct = 19.5;
             }
+            SimScenario::WotPull | SimScenario::Stage1Boost => {
+                self.active_dtcs = Vec::new();
+                self.pending_dtcs = Vec::new();
+                self.permanent_dtcs = Vec::new();
+                self.coolant_base_c = 90.0;
+                self.voltage_v = 14.2;
+                self.stft_base_pct = 0.5;
+                self.ltft_base_pct = 1.2;
+            }
         }
     }
 
@@ -155,7 +166,114 @@ impl VirtualEcuTransport {
         format!("01{a:02X}{b:02X}{c:02X}{d:02X}")
     }
 
+    fn wot_pull_override(&self, pid: u8) -> Option<String> {
+        let stage1 = matches!(self.scenario, SimScenario::Stage1Boost);
+        let cycle = self.tick % 24;
+        let (
+            load,
+            map_kpa,
+            rpm,
+            speed_kmh,
+            timing_deg,
+            maf_gs,
+            throttle_pct,
+            fuel_rail_kpa,
+            lambda,
+        ): (f64, f64, f64, f64, f64, f64, f64, f64, f64) = if cycle <= 3 {
+            (35.0, 55.0, 2200.0, 40.0, 18.0, 18.0, 15.0, 4500.0, 1.00)
+        } else if cycle <= 17 {
+            let progress = (cycle - 4) as f64 / 13.0;
+            if stage1 {
+                (
+                    96.0,
+                    125.0 + 110.0 * progress,
+                    2800.0 + 3600.0 * progress,
+                    45.0 + 140.0 * progress,
+                    13.0 + 6.0 * progress,
+                    55.0 + 190.0 * progress,
+                    98.0,
+                    9000.0 + 7500.0 * progress,
+                    0.81,
+                )
+            } else {
+                (
+                    96.0,
+                    115.0 + 70.0 * progress,
+                    2800.0 + 3600.0 * progress,
+                    45.0 + 120.0 * progress,
+                    11.0 + 5.0 * progress,
+                    45.0 + 150.0 * progress,
+                    98.0,
+                    8000.0 + 6000.0 * progress,
+                    0.84,
+                )
+            }
+        } else {
+            let coast = (cycle - 18) as f64 / 5.0;
+            let peak_spd = if stage1 { 185.0 } else { 165.0 };
+            (
+                12.0,
+                32.0,
+                6000.0 - 2600.0 * coast,
+                peak_spd - 45.0 * coast,
+                22.0,
+                12.0,
+                4.0,
+                4200.0,
+                1.05,
+            )
+        };
+
+        match pid {
+            0x04 => {
+                let a = (load * 255.0 / 100.0).round().clamp(0.0, 255.0) as u8;
+                Some(format!("04{a:02X}"))
+            }
+            0x0B => {
+                let a = map_kpa.round().clamp(0.0, 255.0) as u8;
+                Some(format!("0B{a:02X}"))
+            }
+            0x0C => {
+                let raw = (rpm * 4.0).round().clamp(0.0, 65535.0) as u16;
+                Some(format!("0C{raw:04X}"))
+            }
+            0x0D => {
+                let a = speed_kmh.round().clamp(0.0, 255.0) as u8;
+                Some(format!("0D{a:02X}"))
+            }
+            0x0E => {
+                let a = ((timing_deg + 64.0) * 2.0).round().clamp(0.0, 255.0) as u8;
+                Some(format!("0E{a:02X}"))
+            }
+            0x10 => {
+                let raw = (maf_gs * 100.0).round().clamp(0.0, 65535.0) as u16;
+                Some(format!("10{raw:04X}"))
+            }
+            0x11 => {
+                let a = (throttle_pct * 255.0 / 100.0).round().clamp(0.0, 255.0) as u8;
+                Some(format!("11{a:02X}"))
+            }
+            0x23 => {
+                let raw = (fuel_rail_kpa / 10.0).round().clamp(0.0, 6553.0) as u16;
+                Some(format!("23{raw:04X}"))
+            }
+            0x44 => {
+                let raw = (lambda * 65536.0 / 2.0).round().clamp(0.0, 65535.0) as u16;
+                Some(format!("44{raw:04X}"))
+            }
+            _ => None,
+        }
+    }
+
     fn encode_mode01_pid(&self, pid: u8) -> Option<String> {
+        if matches!(
+            self.scenario,
+            SimScenario::WotPull | SimScenario::Stage1Boost
+        ) {
+            if let Some(val) = self.wot_pull_override(pid) {
+                return Some(val);
+            }
+        }
         let phase = (self.tick as f64) * 0.25;
         let wave = phase.sin();
         match pid {
@@ -275,6 +393,12 @@ impl VirtualEcuTransport {
                 let load = (45.0 + 18.0 * wave).clamp(0.0, 25700.0);
                 let raw = (load * 255.0 / 100.0).round() as u16;
                 Some(format!("43{raw:04X}"))
+            }
+            0x44 => {
+                // Commanded equivalence ratio (lambda) = raw * 2 / 65536
+                let lambda = (1.0 + 0.02 * wave).clamp(0.5, 1.999);
+                let raw = (lambda * 65536.0 / 2.0).round().clamp(0.0, 65535.0) as u16;
+                Some(format!("44{raw:04X}"))
             }
             0x46 => Some("463E".to_string()), // 22 °C ambient
             0x5C => {
@@ -478,5 +602,58 @@ mod tests {
         let healthy_payload = parse_hex_bytes(&normalize_response_lines(&healthy_raw)[0]).unwrap();
         let healthy = decode_mode06_results(&healthy_payload).unwrap();
         assert!(healthy[0].passed);
+    }
+
+    #[test]
+    fn wot_pull_and_stage1_boost_scenarios_produce_higher_stage1_boost_and_valid_lambda() {
+        let sample_peak = |scenario: SimScenario| {
+            let mut ecu = VirtualEcuTransport::with_scenario(scenario);
+            let r01 =
+                parse_hex_bytes(&normalize_response_lines(&ecu.send_command("0101").unwrap())[0])
+                    .unwrap();
+            let readiness = decode_readiness_status(&r01[2..]).unwrap();
+            assert!(!readiness.mil_on);
+            assert_eq!(readiness.dtc_count, 0);
+
+            let mut max_map = 0.0_f64;
+            let mut max_speed = 0.0_f64;
+            let mut min_lambda = 2.0_f64;
+            for _ in 0..24 {
+                let raw = ecu.send_command("010B0D44").unwrap();
+                let payload = parse_hex_bytes(&normalize_response_lines(&raw)[0]).unwrap();
+                let items = decode_mode01_stream(&payload).unwrap();
+                for (pid, val, _) in items {
+                    if let PidValue::Number(v) = val {
+                        match pid {
+                            0x0B => max_map = max_map.max(v),
+                            0x0D => max_speed = max_speed.max(v),
+                            0x44 => min_lambda = min_lambda.min(v),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            (max_map, max_speed, min_lambda)
+        };
+
+        let (wot_map, wot_spd, wot_lam) = sample_peak(SimScenario::WotPull);
+        let (s1_map, s1_spd, s1_lam) = sample_peak(SimScenario::Stage1Boost);
+
+        assert!(
+            s1_map > wot_map,
+            "expected Stage1 MAP ({s1_map}) > WOT ({wot_map})"
+        );
+        assert!(
+            s1_spd > wot_spd,
+            "expected Stage1 speed ({s1_spd}) > WOT ({wot_spd})"
+        );
+        assert!(
+            (wot_lam - 0.84).abs() < 0.02,
+            "unexpected WOT lambda {wot_lam}"
+        );
+        assert!(
+            (s1_lam - 0.81).abs() < 0.02,
+            "unexpected Stage1 lambda {s1_lam}"
+        );
     }
 }
