@@ -39,6 +39,7 @@ import com.openobd.app.ui.diagnose.DiagnoseScreen
 import com.openobd.app.ui.diagnostics.ConnectionDiagnosticsScreen
 import com.openobd.app.ui.finder.SmartFinderScreen
 import com.openobd.app.ui.guided.GuidedCheckScreen
+import com.openobd.app.ui.home.CarDashboardHomeScreen
 import com.openobd.app.ui.home.HomeScreen
 import com.openobd.app.ui.live.LiveDashboardScreen
 import com.openobd.app.ui.sessions.SessionsScreen
@@ -142,19 +143,33 @@ fun AppNavHost(bridge: ObdCoreBridge, dashboardPrefs: CarDashboardPreferences) {
 
     val renderActiveTab: @Composable (Modifier) -> Unit = { mod ->
         when (currentTab) {
-            AppTab.HOME -> HomeScreen(
-                bridge = bridge,
-                modifier = mod,
-                isCarDashboardActive = isCarDashboardActive,
-                detectedFormFactor = detectedFormFactor,
-                onToggleCarMode = { dashboardPrefs.toggleQuickCarMode(isCarDashboardActive) },
-                onOpenFinder = { showSmartFinder = true },
-                onOpenConnectionDiagnostics = { showConnDiag = true },
-                onOpenTuning = { showTuning = true },
-                onOpenLive = { currentTab = AppTab.LIVE },
-                onOpenDiagnose = { currentTab = AppTab.DIAGNOSE },
-                onOpenGuidedCheck = { checkId -> activeGuidedCheckId = checkId },
-            )
+            AppTab.HOME -> if (isCarDashboardActive) {
+                CarDashboardHomeScreen(
+                    bridge = bridge,
+                    modifier = mod,
+                    detectedFormFactor = detectedFormFactor,
+                    onToggleCarMode = { dashboardPrefs.toggleQuickCarMode(isCarDashboardActive) },
+                    onOpenFinder = { showSmartFinder = true },
+                    onOpenLive = { currentTab = AppTab.LIVE },
+                    onOpenDiagnose = { currentTab = AppTab.DIAGNOSE },
+                    onOpenTuning = { showTuning = true },
+                    onOpenConnectionDiagnostics = { showConnDiag = true },
+                )
+            } else {
+                HomeScreen(
+                    bridge = bridge,
+                    modifier = mod,
+                    isCarDashboardActive = isCarDashboardActive,
+                    detectedFormFactor = detectedFormFactor,
+                    onToggleCarMode = { dashboardPrefs.toggleQuickCarMode(isCarDashboardActive) },
+                    onOpenFinder = { showSmartFinder = true },
+                    onOpenConnectionDiagnostics = { showConnDiag = true },
+                    onOpenTuning = { showTuning = true },
+                    onOpenLive = { currentTab = AppTab.LIVE },
+                    onOpenDiagnose = { currentTab = AppTab.DIAGNOSE },
+                    onOpenGuidedCheck = { checkId -> activeGuidedCheckId = checkId },
+                )
+            }
             AppTab.LIVE -> LiveDashboardScreen(
                 bridge = bridge,
                 modifier = mod,

@@ -145,7 +145,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
   - Add `DeviceFormFactor` detector (`Phone`, `TabletOrHeadUnit`, `CarMode`) combining `UiModeManager.UI_MODE_TYPE_CAR`, `smallestScreenWidthDp >= 600`, and landscape head-unit geometry (`screenWidthDp >= 720 && screenHeightDp >= 400`)
   - Add persistent `CarDashboardPreferences` (`DisplayMode`: `AUTO` / `PHONE` / `CAR_DASHBOARD`, `ThemeOverride`: `AUTO` / `DARK` / `LIGHT`, `keepScreenOnInCarMode`, `autoReconnectOnLaunch`)
   - Wire display mode, theme override, and screen-awake behavior into `MainActivity`, `OpenObdTheme`, and `AppNavHost` with a quick mode toggle so portrait phones keep the standard Home flow while autoradios and mounted phones can use Car Dashboard mode
-- [ ] **Step 12.2 — Widescreen Car Dashboard Home Layout (`android`)**:
+- [x] **Step 12.2 — Widescreen Car Dashboard Home Layout (`android`)**:
   - Build a zero-scroll `CarDashboardHomeScreen` tailored for landscape Android head units and tablets (and responsive to split-screen)
   - Add compact top status bar (connection pill + 1-tap reconnect, VIN/vehicle badge, glowing MIL/DTC fault chip, quick mode/edit/finder buttons)
   - Render dual Canvas radial/arc Hero Gauges (default: Speed + RPM with warning zones and tabular numerals) alongside a customizable 4–6 slot widget grid with driver-sized (`>= 56 dp`) touch targets
