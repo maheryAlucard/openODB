@@ -572,12 +572,12 @@ pub fn describe_dtc_fallback(code: &str) -> (String, String) {
         "CAN / Module Communication"
     } else if bytes[0] == b'P' {
         match bytes[2] {
-            b'0' | b'1' | b'2' => "Fuel & Air Metering",
+            b'0'..=b'2' => "Fuel & Air Metering",
             b'3' => "Ignition / Misfire",
             b'4' => "Auxiliary Emissions Control",
             b'5' => "Vehicle Speed / Idle Control",
             b'6' => "Computer & Auxiliary Outputs",
-            b'7' | b'8' | b'9' => "Transmission",
+            b'7'..=b'9' => "Transmission",
             b'A' => "Hybrid / EV Propulsion",
             _ => "Powertrain Subsystem",
         }
