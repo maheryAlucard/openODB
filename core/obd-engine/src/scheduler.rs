@@ -77,8 +77,15 @@ impl AdaptiveScheduler {
             }
         }
 
-        due.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0)));
-        due.into_iter().take(max_batch).map(|(pid, _, _)| pid).collect()
+        due.sort_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        due.into_iter()
+            .take(max_batch)
+            .map(|(pid, _, _)| pid)
+            .collect()
     }
 }
 

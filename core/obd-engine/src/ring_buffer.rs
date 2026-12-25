@@ -112,10 +112,22 @@ mod tests {
     #[test]
     fn wraps_and_computes_stats() {
         let mut rb = TelemetryRingBuffer::new(3);
-        rb.push(Sample { timestamp_ms: 1, value: 10.0 });
-        rb.push(Sample { timestamp_ms: 2, value: 20.0 });
-        rb.push(Sample { timestamp_ms: 3, value: 30.0 });
-        rb.push(Sample { timestamp_ms: 4, value: 40.0 });
+        rb.push(Sample {
+            timestamp_ms: 1,
+            value: 10.0,
+        });
+        rb.push(Sample {
+            timestamp_ms: 2,
+            value: 20.0,
+        });
+        rb.push(Sample {
+            timestamp_ms: 3,
+            value: 30.0,
+        });
+        rb.push(Sample {
+            timestamp_ms: 4,
+            value: 40.0,
+        });
 
         assert_eq!(rb.len(), 3);
         assert_eq!(

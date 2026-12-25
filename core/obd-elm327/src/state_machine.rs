@@ -172,7 +172,9 @@ mod tests {
     #[test]
     fn cleans_valid_response() {
         let driver = Elm327Driver::new();
-        let lines = driver.parse_response("SEARCHING...\r\n41 0C 1A F8\r\n>").unwrap();
+        let lines = driver
+            .parse_response("SEARCHING...\r\n41 0C 1A F8\r\n>")
+            .unwrap();
         assert_eq!(lines, vec!["410C1AF8"]);
     }
 

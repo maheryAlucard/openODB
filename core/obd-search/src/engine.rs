@@ -44,9 +44,14 @@ impl SmartFinder {
             let plain_lc = pid.plain_name.to_ascii_lowercase();
             let desc_lc = pid.description.to_ascii_lowercase();
 
-            if let Some((score, reason)) =
-                score_entry(&query, &tokens, &[&code_hex, &short_lc], &plain_lc, pid.aliases, &desc_lc)
-            {
+            if let Some((score, reason)) = score_entry(
+                &query,
+                &tokens,
+                &[&code_hex, &short_lc],
+                &plain_lc,
+                pid.aliases,
+                &desc_lc,
+            ) {
                 hits.push(SearchHit {
                     kind: SearchKind::Pid,
                     id: code_hex.to_ascii_uppercase(),
@@ -65,9 +70,14 @@ impl SmartFinder {
             let title_lc = dtc.title.to_ascii_lowercase();
             let explain_lc = dtc.plain_explanation.to_ascii_lowercase();
 
-            if let Some((score, reason)) =
-                score_entry(&query, &tokens, &[&code_lc], &title_lc, dtc.likely_causes, &explain_lc)
-            {
+            if let Some((score, reason)) = score_entry(
+                &query,
+                &tokens,
+                &[&code_lc],
+                &title_lc,
+                dtc.likely_causes,
+                &explain_lc,
+            ) {
                 hits.push(SearchHit {
                     kind: SearchKind::Dtc,
                     id: dtc.code.to_string(),
@@ -86,9 +96,14 @@ impl SmartFinder {
             let title_lc = sym.title.to_ascii_lowercase();
             let summary_lc = sym.plain_summary.to_ascii_lowercase();
 
-            if let Some((score, reason)) =
-                score_entry(&query, &tokens, &[&id_lc], &title_lc, sym.keywords, &summary_lc)
-            {
+            if let Some((score, reason)) = score_entry(
+                &query,
+                &tokens,
+                &[&id_lc],
+                &title_lc,
+                sym.keywords,
+                &summary_lc,
+            ) {
                 hits.push(SearchHit {
                     kind: SearchKind::Symptom,
                     id: sym.id.to_string(),
@@ -198,7 +213,9 @@ fn score_entry(
             best_score = best_score.max(220);
             continue;
         }
-        if title_words.iter().any(|w| is_edit_distance_at_most_one(token, w))
+        if title_words
+            .iter()
+            .any(|w| is_edit_distance_at_most_one(token, w))
             || aliases
                 .iter()
                 .any(|a| is_edit_distance_at_most_one(token, &a.to_ascii_lowercase()))
@@ -232,7 +249,11 @@ fn is_edit_distance_at_most_one(a: &str, b: &str) -> bool {
         let diffs = ab.iter().zip(bb.iter()).filter(|(x, y)| x != y).count();
         return diffs <= 1;
     }
-    let (short, long) = if ab.len() < bb.len() { (ab, bb) } else { (bb, ab) };
+    let (short, long) = if ab.len() < bb.len() {
+        (ab, bb)
+    } else {
+        (bb, ab)
+    };
     let (mut i, mut j, mut skipped) = (0, 0, false);
     while i < short.len() && j < long.len() {
         if short[i] == long[j] {
@@ -274,8 +295,12 @@ mod tests {
     fn overheating_surfaces_symptom_and_coolant() {
         let finder = SmartFinder::new();
         let hits = finder.search("overheating", 8);
-        assert!(hits.iter().any(|h| h.kind == SearchKind::Symptom && h.id == "overheating"));
-        assert!(hits.iter().any(|h| h.kind == SearchKind::Pid && h.id == "0105"));
+        assert!(hits
+            .iter()
+            .any(|h| h.kind == SearchKind::Symptom && h.id == "overheating"));
+        assert!(hits
+            .iter()
+            .any(|h| h.kind == SearchKind::Pid && h.id == "0105"));
     }
 
     #[test]
@@ -290,14 +315,18 @@ mod tests {
     fn typo_tolerant_coolant_search() {
         let finder = SmartFinder::new();
         let hits = finder.search("coolnt", 5);
-        assert!(hits.iter().any(|h| h.kind == SearchKind::Pid && h.id == "0105"));
+        assert!(hits
+            .iter()
+            .any(|h| h.kind == SearchKind::Pid && h.id == "0105"));
     }
 
     #[test]
     fn battery_finds_voltage_and_check() {
         let finder = SmartFinder::new();
         let hits = finder.search("battery", 8);
-        assert!(hits.iter().any(|h| h.kind == SearchKind::Pid && h.id == "0142"));
+        assert!(hits
+            .iter()
+            .any(|h| h.kind == SearchKind::Pid && h.id == "0142"));
         assert!(hits
             .iter()
             .any(|h| h.kind == SearchKind::GuidedCheck && h.id == "battery_charging_check"));

@@ -88,7 +88,9 @@ pub fn decode_dtcs(mode: u8, payload: &[u8]) -> Vec<Dtc> {
         payload
     };
 
-    data.chunks_exact(2)
+    data.as_chunks::<2>()
+        .0
+        .iter()
         .filter_map(|pair| decode_dtc_pair(pair[0], pair[1], status))
         .collect()
 }

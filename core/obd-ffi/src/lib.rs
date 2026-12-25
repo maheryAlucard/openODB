@@ -181,10 +181,10 @@ impl OpenObdCore {
             .map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
 
         let lines = self.driver.parse_response(&raw)?;
-        let payload = extract_iso_tp_payload(&lines)
-            .map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
-        let decoded = decode_mode01_stream(&payload)
-            .map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
+        let payload =
+            extract_iso_tp_payload(&lines).map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
+        let decoded =
+            decode_mode01_stream(&payload).map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
 
         let mut readings = Vec::with_capacity(decoded.len());
         for (pid, value, unit) in decoded {
@@ -229,7 +229,10 @@ impl OpenObdCore {
             .ok_or_else(|| "not connected".to_string())?
             .send_command("0902")
             .map_err(|e| e.to_string())?;
-        let lines = self.driver.parse_response(&raw).map_err(|e| e.to_string())?;
+        let lines = self
+            .driver
+            .parse_response(&raw)
+            .map_err(|e| e.to_string())?;
         let payload = extract_iso_tp_payload(&lines).map_err(|e| e.to_string())?;
         decode_vin(&payload).map_err(|e| e.to_string())
     }
@@ -279,7 +282,10 @@ impl OpenObdCore {
             .ok_or_else(|| "not connected".to_string())?
             .send_command("0101")
             .map_err(|e| e.to_string())?;
-        let lines = self.driver.parse_response(&raw).map_err(|e| e.to_string())?;
+        let lines = self
+            .driver
+            .parse_response(&raw)
+            .map_err(|e| e.to_string())?;
         let payload = extract_iso_tp_payload(&lines).map_err(|e| e.to_string())?;
         if payload.len() < 6 || payload[0] != 0x41 || payload[1] != 0x01 {
             return Err("invalid Mode 01 PID 01 readiness response".to_string());
@@ -357,7 +363,11 @@ impl OpenObdCore {
                         status: dtc.status,
                         title: spec.title.to_string(),
                         plain_explanation: spec.plain_explanation.to_string(),
-                        likely_causes: spec.likely_causes.iter().map(|s| (*s).to_string()).collect(),
+                        likely_causes: spec
+                            .likely_causes
+                            .iter()
+                            .map(|s| (*s).to_string())
+                            .collect(),
                         severity: spec.severity,
                         related_pids: spec.related_pids.to_vec(),
                     });
@@ -366,7 +376,8 @@ impl OpenObdCore {
                         code: dtc.code,
                         status: dtc.status,
                         title: "Manufacturer or Unlisted Fault Code".to_string(),
-                        plain_explanation: "No plain-language entry in the offline catalog yet.".to_string(),
+                        plain_explanation: "No plain-language entry in the offline catalog yet."
+                            .to_string(),
                         likely_causes: Vec::new(),
                         severity: DtcSeverity::Warning,
                         related_pids: Vec::new(),
@@ -385,7 +396,10 @@ impl OpenObdCore {
             .ok_or_else(|| "not connected".to_string())?
             .send_command("04")
             .map_err(|e| e.to_string())?;
-        let lines = self.driver.parse_response(&raw).map_err(|e| e.to_string())?;
+        let lines = self
+            .driver
+            .parse_response(&raw)
+            .map_err(|e| e.to_string())?;
         if lines.iter().any(|l| l.starts_with("44")) {
             Ok(())
         } else {
@@ -864,7 +878,9 @@ mod tests {
         // Scan DTCs (2 active, 1 pending, 1 permanent in VirtualEcuTransport)
         let dtcs = core.scan_dtcs().unwrap();
         assert_eq!(dtcs.len(), 4);
-        assert!(dtcs.iter().any(|d| d.code == "P0301" && d.status == DtcStatus::Active));
+        assert!(dtcs
+            .iter()
+            .any(|d| d.code == "P0301" && d.status == DtcStatus::Active));
 
         // Clear DTCs (clears active & pending; permanent remains per OBD-II spec)
         core.clear_dtcs().unwrap();
@@ -883,7 +899,9 @@ mod tests {
         assert_eq!(handle.state(), FfiElmState::Ready);
 
         let hits = handle.search("coolnt".to_string(), 5);
-        assert!(hits.iter().any(|h| h.kind == FfiSearchKind::Pid && h.id == "0105"));
+        assert!(hits
+            .iter()
+            .any(|h| h.kind == FfiSearchKind::Pid && h.id == "0105"));
 
         handle.subscribe_pid(0x0C, FfiPollPriority::Fast);
         let readings = handle.poll_once(0).unwrap();
@@ -895,7 +913,9 @@ mod tests {
         assert_eq!(dtcs.len(), 4);
         handle.clear_dtcs().unwrap();
         let remaining = handle.scan_dtcs().unwrap();
-        assert!(remaining.iter().all(|d| d.status == FfiDtcStatus::Permanent));
+        assert!(remaining
+            .iter()
+            .all(|d| d.status == FfiDtcStatus::Permanent));
 
         handle.disconnect();
         assert_eq!(handle.state(), FfiElmState::Disconnected);
@@ -935,7 +955,10 @@ mod tests {
         handle
             .connect_simulator_scenario(FfiSimScenario::Overheating)
             .unwrap();
-        let ff = handle.read_freeze_frame().unwrap().expect("freeze frame expected");
+        let ff = handle
+            .read_freeze_frame()
+            .unwrap()
+            .expect("freeze frame expected");
         assert_eq!(ff.dtc_code, "P0217");
         assert!(ff.coolant_temp_c.unwrap() >= 110.0);
         assert!(ff.rpm.is_some());
@@ -991,7 +1014,9 @@ mod tests {
         let handle = ObdEngineHandle::new();
         let vin = handle
             .connect_external(Box::new(MockFfiTransport {
-                ecu: Mutex::new(VirtualEcuTransport::with_scenario(SimScenario::HealthyCruise)),
+                ecu: Mutex::new(VirtualEcuTransport::with_scenario(
+                    SimScenario::HealthyCruise,
+                )),
             }))
             .unwrap();
         assert_eq!(vin, "1HGCM82633A004352");

@@ -121,7 +121,8 @@ const GUIDED_CHECKS: &[GuidedCheckSpec] = &[
     GuidedCheckSpec {
         id: "quick_health_check",
         title: "Quick Health Check",
-        summary: "One-tap scan for fault codes, battery voltage, coolant temperature, and idle RPM.",
+        summary:
+            "One-tap scan for fault codes, battery voltage, coolant temperature, and idle RPM.",
         steps: &[
             "Turn ignition ON (engine idling if safe).",
             "Scan active and pending fault codes.",
@@ -159,7 +160,8 @@ const GUIDED_CHECKS: &[GuidedCheckSpec] = &[
     GuidedCheckSpec {
         id: "pre_purchase_scan",
         title: "Used Car Pre-Purchase Scan",
-        summary: "Check active, pending, and permanent DTCs that may reveal recently cleared faults.",
+        summary:
+            "Check active, pending, and permanent DTCs that may reveal recently cleared faults.",
         steps: &[
             "Scan Mode 03 (Active), Mode 07 (Pending), and Mode 0A (Permanent) codes.",
             "Inspect long-term fuel trim for hidden lean/rich issues.",

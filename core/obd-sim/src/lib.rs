@@ -13,8 +13,8 @@ pub enum SimScenario {
 }
 
 const SUPPORTED_MODE01_PIDS: &[u8] = &[
-    0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x20, 0x2F, 0x33,
-    0x40, 0x42,
+    0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x20, 0x2F, 0x33, 0x40,
+    0x42,
 ];
 
 #[derive(Debug, Clone)]
@@ -298,8 +298,8 @@ impl Transport for VirtualEcuTransport {
             }
             c if c.starts_with("02") && c.len() == 6 => Ok(self.handle_mode02(c)),
             c if c.starts_with("01") && c.len() >= 4 => {
-                let bytes = parse_hex_bytes(&c[2..])
-                    .map_err(|e| TransportError::Io(e.to_string()))?;
+                let bytes =
+                    parse_hex_bytes(&c[2..]).map_err(|e| TransportError::Io(e.to_string()))?;
                 let mut resp = String::from("41");
                 let mut any = false;
                 for pid in bytes {

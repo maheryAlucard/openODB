@@ -91,9 +91,16 @@ pub enum PidValue {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PidError {
-    UnexpectedMode { expected: u8, got: u8 },
+    UnexpectedMode {
+        expected: u8,
+        got: u8,
+    },
     UnsupportedPid(u8),
-    TruncatedPayload { pid: u8, expected: usize, got: usize },
+    TruncatedPayload {
+        pid: u8,
+        expected: usize,
+        got: usize,
+    },
 }
 
 impl fmt::Display for PidError {
@@ -143,7 +150,10 @@ pub fn decode_mode01_pid(pid: u8, data: &[u8]) -> Result<(PidValue, Unit), PidEr
         0x0D => (PidValue::Number(a), Unit::Kmh),
         0x0E => (PidValue::Number(a / 2.0 - 64.0), Unit::Degrees),
         0x0F => (PidValue::Number(a - 40.0), Unit::Celsius),
-        0x10 => (PidValue::Number(((a * 256.0) + b) / 100.0), Unit::GramsPerSec),
+        0x10 => (
+            PidValue::Number(((a * 256.0) + b) / 100.0),
+            Unit::GramsPerSec,
+        ),
         0x11 => (PidValue::Number(a * 100.0 / 255.0), Unit::Percent),
         0x2F => (PidValue::Number(a * 100.0 / 255.0), Unit::Percent),
         0x33 => (PidValue::Number(a), Unit::Kpa),
@@ -316,6 +326,55 @@ pub fn decode_mode02_pid(pid: u8, data: &[u8]) -> Result<(PidValue, Unit), PidEr
     decode_mode01_pid(pid, data)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mode06Result {
+    pub mid: u8,
+    pub tid: u8,
+    pub uas_id: u8,
+    pub value: u16,
+    pub min: u16,
+    pub max: u16,
+    pub passed: bool,
+}
+
+/// Decodes CAN ISO 15031-5 Mode `06` (`0x46`) on-board monitoring test records.
+///
+/// Each record after the leading `0x46` response byte is 9 bytes:
+/// `[mid, tid, uas_id, val_hi, val_lo, min_hi, min_lo, max_hi, max_lo]`.
+pub fn decode_mode06_results(payload: &[u8]) -> Result<Vec<Mode06Result>, PidError> {
+    if payload.is_empty() || payload[0] != 0x46 {
+        return Err(PidError::UnexpectedMode {
+            expected: 0x46,
+            got: payload.first().copied().unwrap_or(0x00),
+        });
+    }
+    let records = &payload[1..];
+    if records.len() < 9 {
+        return Err(PidError::TruncatedPayload {
+            pid: 0x06,
+            expected: 9,
+            got: records.len(),
+        });
+    }
+
+    let mut out = Vec::with_capacity(records.len() / 9);
+    for chunk in records.as_chunks::<9>().0 {
+        let value = u16::from_be_bytes([chunk[3], chunk[4]]);
+        let min = u16::from_be_bytes([chunk[5], chunk[6]]);
+        let max = u16::from_be_bytes([chunk[7], chunk[8]]);
+        out.push(Mode06Result {
+            mid: chunk[0],
+            tid: chunk[1],
+            uas_id: chunk[2],
+            value,
+            min,
+            max,
+            passed: value >= min && value <= max,
+        });
+    }
+    Ok(out)
+}
+
 /// Decodes a Mode 09 PID 02 response payload (`49 02 01 <17 ASCII bytes>`) into a VIN string.
 pub fn decode_vin(payload: &[u8]) -> Result<String, PidError> {
     if payload.len() < 2 || payload[0] != 0x49 {
@@ -426,5 +485,23 @@ mod tests {
         let (temp, unit) = decode_mode02_pid(0x05, &[0x82]).unwrap();
         assert_eq!(temp, PidValue::Number(90.0));
         assert_eq!(unit, Unit::Celsius);
+    }
+
+    #[test]
+    fn decodes_mode06_passing_and_failing_records() {
+        let payload = [
+            0x46, // Mode 06 response
+            // Passing record: mid=0x01, tid=0x01, uas=0x0A, val=500, min=100, max=900
+            0x01, 0x01, 0x0A, 0x01, 0xF4, 0x00, 0x64, 0x03, 0x84,
+            // Failing record: mid=0xA2, tid=0x0C, uas=0x24, val=1200, min=0, max=500
+            0xA2, 0x0C, 0x24, 0x04, 0xB0, 0x00, 0x00, 0x01, 0xF4,
+        ];
+        let results = decode_mode06_results(&payload).unwrap();
+        assert_eq!(results.len(), 2);
+        assert!(results[0].passed);
+        assert_eq!(results[0].value, 500);
+        assert!(!results[1].passed);
+        assert_eq!(results[1].mid, 0xA2);
+        assert_eq!(results[1].value, 1200);
     }
 }
