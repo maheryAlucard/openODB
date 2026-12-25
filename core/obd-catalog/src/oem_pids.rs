@@ -70,8 +70,8 @@ where
 
 /// Parses a JSON-encoded OEM Mode `0x22` PID pack and validates its formula byte lengths.
 pub fn parse_oem_pid_pack_json(json: &str) -> Result<OemPidPack, String> {
-    let pack: OemPidPack =
-        serde_json::from_str(json).map_err(|e| format!("failed to parse OEM PID pack JSON: {e}"))?;
+    let pack: OemPidPack = serde_json::from_str(json)
+        .map_err(|e| format!("failed to parse OEM PID pack JSON: {e}"))?;
     for pid in &pack.pids {
         if !matches!(pid.formula.byte_len, 1 | 2 | 4) {
             return Err(format!(
@@ -95,7 +95,9 @@ pub fn builtin_oem_pid_packs() -> &'static [OemPidPack] {
         ];
         RAW_PACKS
             .iter()
-            .map(|raw| parse_oem_pid_pack_json(raw).expect("built-in OEM PID pack JSON must be valid"))
+            .map(|raw| {
+                parse_oem_pid_pack_json(raw).expect("built-in OEM PID pack JSON must be valid")
+            })
             .collect()
     })
 }
@@ -157,7 +159,11 @@ mod tests {
 
         let mut seen_oems = HashSet::new();
         for pack in packs {
-            assert!(seen_oems.insert(pack.oem), "duplicate OEM pack {:?}", pack.oem);
+            assert!(
+                seen_oems.insert(pack.oem),
+                "duplicate OEM pack {:?}",
+                pack.oem
+            );
             assert!(
                 pack.pids.len() >= 5,
                 "expected at least 5 PIDs in {:?}, got {}",

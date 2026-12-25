@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.core.isVehicleMoving
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.FlashAuditUi
 import com.openobd.app.model.ImageValidationUi
@@ -68,6 +69,8 @@ fun EcuFlashScreen(
     val preflight by bridge.flashPreflight.collectAsState()
     val backup by bridge.stockBackup.collectAsState()
     val lastOutcome by bridge.lastFlashOutcome.collectAsState()
+    val sensors by bridge.sensors.collectAsState()
+    val isMoving = isVehicleMoving(sensors)
 
     var acknowledged by remember { mutableStateOf(false) }
     var simulateSafeBench by remember(isSimulator) { mutableStateOf(isSimulator) }
@@ -146,6 +149,35 @@ fun EcuFlashScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item { Spacer(Modifier.height(2.dp)) }
+
+            if (isMoving) {
+                item(key = "moving_lock_banner") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Outlined.ErrorOutline,
+                                contentDescription = "Locked while moving",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Text(
+                                text = "Vehicle in motion — all ECU read/flash/recovery operations are locked until parked.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+            }
 
             // Action Result Banner (always on top)
             statusMessage?.let { msg ->
@@ -327,7 +359,7 @@ fun EcuFlashScreen(
                                         )
                                     }
                                 },
-                                enabled = connected && (preflight?.canProceed == true),
+                                enabled = connected && (preflight?.canProceed == true) && !isMoving,
                             ) {
                                 Text("Read Stock Backup")
                             }
@@ -394,6 +426,7 @@ fun EcuFlashScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         val canFlash = connected &&
+                            !isMoving &&
                             (preflight?.canProceed == true) &&
                             backup != null &&
                             (imageValidation?.valid == true) &&
@@ -407,7 +440,7 @@ fun EcuFlashScreen(
                         }
                         OutlinedButton(
                             onClick = { showRestoreConfirm = true },
-                            enabled = connected && (preflight?.canProceed == true) && backup != null,
+                            enabled = connected && !isMoving && (preflight?.canProceed == true) && backup != null,
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error,
                             ),
@@ -435,7 +468,7 @@ fun EcuFlashScreen(
                     onClick = {
                         val img = loadedImage
                         showFlashConfirm = false
-                        if (img != null) {
+                        if (!isMoving && img != null) {
                             bridge.runCalibrationFlash(
                                 image = img,
                                 userAcknowledged = acknowledged,
@@ -448,6 +481,7 @@ fun EcuFlashScreen(
                             }
                         }
                     },
+                    enabled = !isMoving,
                 ) {
                     Text("Flash Now")
                 }
@@ -469,16 +503,19 @@ fun EcuFlashScreen(
                 Button(
                     onClick = {
                         showRestoreConfirm = false
-                        bridge.runStockRecoveryRestore(
-                            userAcknowledged = acknowledged,
-                            simulateSafeBench = isSimulator && simulateSafeBench,
-                        ) { result ->
-                            result.fold(
-                                onSuccess = { showStatus("Stock recovery complete: ${it.bytesWritten} bytes restored (CRC32 ${it.checksumHex}).", isError = false) },
-                                onFailure = { showStatus("Recovery failed: ${it.message}", isError = true) },
-                            )
+                        if (!isMoving) {
+                            bridge.runStockRecoveryRestore(
+                                userAcknowledged = acknowledged,
+                                simulateSafeBench = isSimulator && simulateSafeBench,
+                            ) { result ->
+                                result.fold(
+                                    onSuccess = { showStatus("Stock recovery complete: ${it.bytesWritten} bytes restored (CRC32 ${it.checksumHex}).", isError = false) },
+                                    onFailure = { showStatus("Recovery failed: ${it.message}", isError = true) },
+                                )
+                            }
                         }
                     },
+                    enabled = !isMoving,
                 ) {
                     Text("Restore Stock")
                 }

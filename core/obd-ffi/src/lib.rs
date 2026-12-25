@@ -459,9 +459,7 @@ impl OpenObdCore {
     /// Automatically disables batching and retries PIDs individually if a clone ELM327 adapter
     /// rejects a multi-PID CAN request, and adapts timing/batch size from rolling RTT stats.
     pub fn poll_once(&mut self, now_ms: u64) -> Result<Vec<LiveReading>, String> {
-        let cap = self
-            .scheduler
-            .recommended_batch_size(MAX_MODE01_BATCH_SIZE);
+        let cap = self.scheduler.recommended_batch_size(MAX_MODE01_BATCH_SIZE);
         let batch = self.scheduler.next_due_batch(now_ms, cap);
         if batch.is_empty() {
             return Ok(Vec::new());
@@ -515,8 +513,8 @@ impl OpenObdCore {
     }
 
     fn poll_pids(&mut self, pids: &[u8], now_ms: u64) -> Result<Vec<LiveReading>, ElmError> {
-        let used_stpx =
-            self.driver.capabilities().is_stn_adapter && self.driver.capabilities().stn_stpx_enabled;
+        let used_stpx = self.driver.capabilities().is_stn_adapter
+            && self.driver.capabilities().stn_stpx_enabled;
         let cmd = self.driver.build_fast_pid_request(pids);
         let started = std::time::Instant::now();
         let raw = self
@@ -1011,12 +1009,20 @@ impl OpenObdCore {
         self.last_oem_group.map(|g| g.display_name().to_string())
     }
 
-    pub fn read_oem_pids(&mut self, oem_override: Option<&str>) -> Result<Vec<OemPidReading>, String> {
+    pub fn read_oem_pids(
+        &mut self,
+        oem_override: Option<&str>,
+    ) -> Result<Vec<OemPidReading>, String> {
         if self.transport.is_none() {
             return Err("not connected".to_string());
         }
-        let pack = match oem_override.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            Some("vag") | Some("vw") | Some("audi") => oem_pid_pack_for_group(OemGroup::VwAudiGroup),
+        let pack = match oem_override
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("vag") | Some("vw") | Some("audi") => {
+                oem_pid_pack_for_group(OemGroup::VwAudiGroup)
+            }
             Some("bmw") | Some("mini") => oem_pid_pack_for_group(OemGroup::BmwMini),
             Some("toyota") | Some("lexus") => oem_pid_pack_for_group(OemGroup::ToyotaLexus),
             Some("gm") | Some("chevrolet") | Some("chevy") => {
@@ -2306,7 +2312,10 @@ impl ObdEngineHandle {
         core.current_oem_name()
     }
 
-    pub fn read_oem_pids(&self, oem_override: Option<String>) -> Result<Vec<FfiOemPidReading>, FfiError> {
+    pub fn read_oem_pids(
+        &self,
+        oem_override: Option<String>,
+    ) -> Result<Vec<FfiOemPidReading>, FfiError> {
         let mut core = self
             .inner
             .lock()
@@ -2919,7 +2928,9 @@ mod tests {
         assert!(bmw_pids.iter().any(|p| p.short_name == "BMW_VANOS_IN"));
 
         let modules = handle.scan_all_modules().unwrap();
-        assert!(modules.iter().any(|m| m.short_name == "ECM" && m.responding));
+        assert!(modules
+            .iter()
+            .any(|m| m.short_name == "ECM" && m.responding));
         assert!(modules
             .iter()
             .any(|m| m.short_name == "TCM" && m.dtcs.iter().any(|d| d.code == "P0700")));

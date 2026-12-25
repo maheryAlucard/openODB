@@ -83,19 +83,19 @@ impl VirtualEcuTransport {
         uds_dids.insert(0x2003, vec![122]); // 82 °C DSG fluid
         uds_dids.insert(0x2004, (-15i16).to_be_bytes().to_vec()); // -1.5° knock retard
         uds_dids.insert(0x2005, 1450u16.to_be_bytes().to_vec()); // 145.0 kPa boost spec
-        // BMW (0x2101..=0x2105)
+                                                                 // BMW (0x2101..=0x2105)
         uds_dids.insert(0x2101, vec![146]); // 98 °C oil temp
         uds_dids.insert(0x2102, 240u16.to_be_bytes().to_vec()); // 12.0 g DPF soot
         uds_dids.insert(0x2103, vec![118]); // 78 °C ZF ATF temp
         uds_dids.insert(0x2104, 180i16.to_be_bytes().to_vec()); // 18.0° VANOS intake
         uds_dids.insert(0x2105, vec![176]); // 88.0% 12V battery SoC
-        // Toyota (0x2201..=0x2205)
+                                            // Toyota (0x2201..=0x2205)
         uds_dids.insert(0x2201, vec![133]); // 93 °C oil temp
         uds_dids.insert(0x2202, vec![70]); // 28.0% DPF soot
         uds_dids.insert(0x2203, 1210u16.to_be_bytes().to_vec()); // 81.0 °C ATF pan temp
         uds_dids.insert(0x2204, vec![128]); // 64.0% HV battery SoC
         uds_dids.insert(0x2205, 140i16.to_be_bytes().to_vec()); // 14.0° VVT-i advance
-        // GM (0x2301..=0x2305)
+                                                                // GM (0x2301..=0x2305)
         uds_dids.insert(0x2301, vec![136]); // 96 °C oil temp
         uds_dids.insert(0x2302, 165u16.to_be_bytes().to_vec()); // 16.5 g DPF soot
         uds_dids.insert(0x2303, vec![119]); // 79 °C trans fluid temp
@@ -552,10 +552,7 @@ impl VirtualEcuTransport {
         let nrc = |s: u8, code: u8| Self::fmt_hex_resp(&[uds_sid::NEGATIVE_RESPONSE, s, code]);
 
         // Route TesterPresent (0x3E) and ReadDTCInformation (0x19) by addressed CAN ECU header.
-        if matches!(
-            sid,
-            uds_sid::TESTER_PRESENT | uds_sid::READ_DTC_INFORMATION
-        ) {
+        if matches!(sid, uds_sid::TESTER_PRESENT | uds_sid::READ_DTC_INFORMATION) {
             match self.active_can_header {
                 0x7DF | 0x7E0 => {}
                 0x7E1 => {

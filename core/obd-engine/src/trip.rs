@@ -195,7 +195,9 @@ impl TripComputer {
             0.0
         };
         let dt_sec = match self.last_timestamp_ms {
-            Some(prev) => ((input.timestamp_ms.saturating_sub(prev)) as f64 / 1000.0).clamp(0.0, 5.0),
+            Some(prev) => {
+                ((input.timestamp_ms.saturating_sub(prev)) as f64 / 1000.0).clamp(0.0, 5.0)
+            }
             None => 0.0,
         };
         self.last_timestamp_ms = Some(input.timestamp_ms);
@@ -229,7 +231,9 @@ impl TripComputer {
         } else {
             None
         };
-        let avg_mpg_us = avg_l_per_100km.filter(|&v| v > 0.0).map(|l100| 235.214_583 / l100);
+        let avg_mpg_us = avg_l_per_100km
+            .filter(|&v| v > 0.0)
+            .map(|l100| 235.214_583 / l100);
         let avg_speed_kmh = if self.duration_sec > 0.0 {
             self.distance_km / (self.duration_sec / 3600.0)
         } else {
@@ -261,10 +265,7 @@ pub fn export_trips_csv(trips: &[CompletedTripRecord]) -> String {
             .avg_l_per_100km
             .map(|v| format!("{v:.2}"))
             .unwrap_or_default();
-        let mpg = t
-            .avg_mpg_us
-            .map(|v| format!("{v:.2}"))
-            .unwrap_or_default();
+        let mpg = t.avg_mpg_us.map(|v| format!("{v:.2}")).unwrap_or_default();
         out.push_str(&format!(
             "{},{},{},{:.3},{:.1},{:.3},{},{},{:.2}\n",
             t.vin,
