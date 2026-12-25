@@ -19,10 +19,10 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Mode `09` PID `02` VIN ASCII decoding
 - [x] Unit conversion helpers (Metric <-> Imperial)
 - [x] ELM327 AT command constants, init sequence, error classification, and Mode `01` batch builder
-- [ ] Full ISO-TP (ISO 15765-2) multi-frame reassembly with sequence-number checking (FF/CF/FC frames)
+- [x] Full ISO-TP (ISO 15765-2) multi-frame reassembly with sequence-number checking (FF/CF frames; FC flow-control still planned for hardware writes)
 - [x] Supported-PID bitmask parsing (`0x00`, `0x20`, `0x40`, `0x60`, `0x80`, `0xA0`, `0xC0`) so the scheduler only requests supported PIDs
 - [x] Mode `02` freeze-frame snapshot decoding linked to triggering DTC
-- [ ] Mode `06` on-board monitoring test results (misfire counters, O2/catalyst margin)
+- [x] Mode `06` on-board monitoring test results (misfire counters, O2/catalyst margin)
 - [x] Mode `01` PID `01` readiness monitor status & MIL lamp bitmask
 - [ ] Mode `09` calibration ID (`04`), ECU name (`0A`), and CVN (`06`) decoders
 - [x] Clone ELM327 quirk handling (single-PID fallback when a dongle rejects batching; adaptive timing `ATST`/`ATAT` and missing `ATS0` still planned)
