@@ -1,8 +1,14 @@
 package com.openobd.app.ui.live
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.view.WindowManager
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,16 +16,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -29,7 +43,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -37,12 +53,20 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.model.AlertThresholdUi
 import com.openobd.app.model.LiveSensorUi
 import java.util.Locale
+
+private enum class LiveViewMode {
+    CHARTS,
+    GAUGES,
+}
 
 @Composable
 fun LiveDashboardScreen(
@@ -51,15 +75,100 @@ fun LiveDashboardScreen(
     onOpenFinder: () -> Unit,
 ) {
     val sensors by bridge.sensors.collectAsState()
-    var chartMode by remember { mutableStateOf(true) }
+    val thresholds by bridge.alertThresholds.collectAsState()
+    var viewMode by remember { mutableStateOf(LiveViewMode.CHARTS) }
     var hudMirror by remember { mutableStateOf(false) }
-    val view = LocalView.current
+    var editingSensor by remember { mutableStateOf<LiveSensorUi?>(null) }
+    var minInput by remember { mutableStateOf("") }
+    var maxInput by remember { mutableStateOf("") }
 
-    DisposableEffect(view, hudMirror) {
+    val view = LocalView.current
+    val activity = LocalContext.current.findActivity()
+
+    DisposableEffect(view, activity, hudMirror) {
         view.keepScreenOn = hudMirror
+        val originalOrientation = activity?.requestedOrientation
+        val originalBrightness = activity?.window?.attributes?.screenBrightness
+        if (hudMirror && activity != null) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            activity.window.attributes = activity.window.attributes.apply {
+                screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
+            }
+        }
         onDispose {
             view.keepScreenOn = false
+            if (hudMirror && activity != null) {
+                if (originalOrientation != null) {
+                    activity.requestedOrientation = originalOrientation
+                }
+                if (originalBrightness != null) {
+                    activity.window.attributes = activity.window.attributes.apply {
+                        screenBrightness = originalBrightness
+                    }
+                }
+            }
         }
+    }
+
+    if (editingSensor != null) {
+        val target = editingSensor!!
+        AlertDialog(
+            onDismissRequest = { editingSensor = null },
+            title = { Text("Alert Limits · ${target.shortName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Highlight ${target.plainName} when outside these limits (leave blank to disable).",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = minInput,
+                        onValueChange = { minInput = it },
+                        label = { Text("Min Alert (${target.unit})") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = maxInput,
+                        onValueChange = { maxInput = it },
+                        label = { Text("Max Alert (${target.unit})") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        bridge.updateAlertThreshold(
+                            pid = target.pid,
+                            min = minInput.trim().toDoubleOrNull(),
+                            max = maxInput.trim().toDoubleOrNull(),
+                        )
+                        editingSensor = null
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            bridge.resetAlertThreshold(target.pid)
+                            editingSensor = null
+                        },
+                    ) {
+                        Text("Reset")
+                    }
+                    TextButton(onClick = { editingSensor = null }) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
     }
 
     Column(
@@ -86,32 +195,49 @@ fun LiveDashboardScreen(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
-                selected = chartMode,
-                onClick = { chartMode = !chartMode },
-                label = { Text(if (chartMode) "Chart View" else "Show Charts") },
+                selected = viewMode == LiveViewMode.CHARTS,
+                onClick = { viewMode = LiveViewMode.CHARTS },
+                label = { Text("Charts") },
+            )
+            FilterChip(
+                selected = viewMode == LiveViewMode.GAUGES,
+                onClick = { viewMode = LiveViewMode.GAUGES },
+                label = { Text("Gauges") },
             )
             FilterChip(
                 selected = hudMirror,
                 onClick = { hudMirror = !hudMirror },
-                label = { Text(if (hudMirror) "HUD Mirrored" else "HUD Mirror") },
+                label = { Text(if (hudMirror) "HUD Active" else "HUD Mirror") },
             )
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(sensors, key = { it.pid }) { s ->
+                val threshold = thresholds[s.pid]
                 val accentColor = if (s.isWarning) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.primary
                 }
+                val openEditor = {
+                    editingSensor = s
+                    minInput = threshold?.min?.let { formatLimit(it) } ?: ""
+                    maxInput = threshold?.max?.let { formatLimit(it) } ?: ""
+                }
+
                 Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { chartMode = !chartMode },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = if (s.isWarning) {
+                        CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        )
+                    } else {
+                        CardDefaults.cardColors()
+                    },
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -125,15 +251,21 @@ fun LiveDashboardScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             }
-                            Text(
-                                text = "${formatSensorValue(s)} ${s.unit}",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = accentColor,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "${formatSensorValue(s)} ${s.unit}",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor,
+                                )
+                                TextButton(onClick = openEditor) {
+                                    Text("Alert")
+                                }
+                            }
                         }
-                        if (chartMode) {
-                            Spacer(modifier = Modifier.height(6.dp))
+
+                        if (viewMode == LiveViewMode.CHARTS) {
+                            Spacer(modifier = Modifier.height(2.dp))
                             SensorLineChart(
                                 samples = s.history,
                                 lineColor = accentColor,
@@ -141,10 +273,144 @@ fun LiveDashboardScreen(
                                 unit = s.unit,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                        } else {
+                            SensorGaugeView(
+                                sensor = s,
+                                threshold = threshold,
+                                accentColor = accentColor,
+                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+                                warningColor = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SensorGaugeView(
+    sensor: LiveSensorUi,
+    threshold: AlertThresholdUi?,
+    accentColor: Color,
+    trackColor: Color,
+    warningColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val (scaleMin, scaleMax) = gaugeScale(sensor.pid)
+    val span = (scaleMax - scaleMin).coerceAtLeast(0.001)
+    val normValue = ((sensor.value - scaleMin) / span).toFloat().coerceIn(0f, 1f)
+    val lowWarnFrac = threshold?.min?.let { ((it - scaleMin) / span).toFloat().coerceIn(0f, 1f) }
+    val highWarnFrac = threshold?.max?.let { ((it - scaleMin) / span).toFloat().coerceIn(0f, 1f) }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(86.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeWidth = 12f
+                val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+                val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+                val startAngle = 150f
+                val totalSweep = 240f
+
+                drawArc(
+                    color = trackColor,
+                    startAngle = startAngle,
+                    sweepAngle = totalSweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                )
+                if (lowWarnFrac != null && lowWarnFrac > 0f) {
+                    drawArc(
+                        color = warningColor.copy(alpha = 0.45f),
+                        startAngle = startAngle,
+                        sweepAngle = totalSweep * lowWarnFrac,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                    )
+                }
+                if (highWarnFrac != null && highWarnFrac < 1f) {
+                    drawArc(
+                        color = warningColor.copy(alpha = 0.45f),
+                        startAngle = startAngle + totalSweep * highWarnFrac,
+                        sweepAngle = totalSweep * (1f - highWarnFrac),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                    )
+                }
+                drawArc(
+                    color = accentColor,
+                    startAngle = startAngle,
+                    sweepAngle = totalSweep * normValue,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                )
+            }
+            Text(
+                text = formatSensorValue(sensor),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // High-contrast linear bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(trackColor),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(normValue)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(accentColor),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "${formatLimit(scaleMin)} ${sensor.unit}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "${formatLimit(scaleMax)} ${sensor.unit}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = formatThresholdLabel(threshold, sensor.unit),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (sensor.isWarning) warningColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (sensor.isWarning) FontWeight.SemiBold else FontWeight.Normal,
+            )
         }
     }
 }
@@ -181,7 +447,6 @@ private fun SensorLineChart(
             val padY = 6f
             val chartH = h - padY * 2f
 
-            // Baseline grid lines
             drawLine(gridColor, Offset(0f, padY), Offset(w, padY), strokeWidth = 1f)
             drawLine(gridColor, Offset(0f, h / 2f), Offset(w, h / 2f), strokeWidth = 1f)
             drawLine(gridColor, Offset(0f, h - padY), Offset(w, h - padY), strokeWidth = 1f)
@@ -243,7 +508,38 @@ private fun SensorLineChart(
     }
 }
 
+private fun Context.findActivity(): Activity? {
+    var ctx: Context? = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+private fun gaugeScale(pid: Int): Pair<Double, Double> = when (pid) {
+    0x0C -> 0.0 to 7000.0
+    0x0D -> 0.0 to 200.0
+    0x05 -> 40.0 to 130.0
+    0x42 -> 10.0 to 16.0
+    0x06 -> -25.0 to 25.0
+    0x10 -> 0.0 to 200.0
+    else -> 0.0 to 100.0
+}
+
 private fun formatSensorValue(s: LiveSensorUi): String = when (s.pid) {
     0x0C, 0x0D -> String.format(Locale.US, "%.0f", s.value)
     else -> String.format(Locale.US, "%.1f", s.value)
+}
+
+private fun formatLimit(v: Double): String =
+    if (v % 1.0 == 0.0) String.format(Locale.US, "%.0f", v) else String.format(Locale.US, "%.1f", v)
+
+private fun formatThresholdLabel(t: AlertThresholdUi?, unit: String): String {
+    if (t == null || (t.min == null && t.max == null)) return "Alerts: off"
+    val parts = buildList {
+        t.min?.let { add("min ${formatLimit(it)} $unit") }
+        t.max?.let { add("max ${formatLimit(it)} $unit") }
+    }
+    return "Alerts: ${parts.joinToString(" · ")}"
 }

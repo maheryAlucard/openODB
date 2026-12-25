@@ -27,6 +27,11 @@ data class LiveSensorUi(
     val isWarning: Boolean = false,
 )
 
+data class AlertThresholdUi(
+    val min: Double? = null,
+    val max: Double? = null,
+)
+
 enum class DtcGroup(val label: String) {
     ACTIVE("Active"),
     PENDING("Pending"),

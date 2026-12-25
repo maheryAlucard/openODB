@@ -9,6 +9,7 @@ import com.openobd.app.core.transport.BluetoothClassicTransport
 import com.openobd.app.core.transport.ObdTransport
 import com.openobd.app.core.transport.UsbSerialTransport
 import com.openobd.app.core.transport.WifiTcpTransport
+import com.openobd.app.model.AlertThresholdUi
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
 import com.openobd.app.model.DtcHistoryItemUi
@@ -82,6 +83,9 @@ class ObdCoreBridge(private val appContext: Context? = null) {
 
     private val _sensors = MutableStateFlow(initialSensors())
     val sensors: StateFlow<List<LiveSensorUi>> = _sensors.asStateFlow()
+
+    private val _alertThresholds = MutableStateFlow(defaultAlertThresholds())
+    val alertThresholds: StateFlow<Map<Int, AlertThresholdUi>> = _alertThresholds.asStateFlow()
 
     private val _dtcs = MutableStateFlow<List<DtcUi>>(emptyList())
     val dtcs: StateFlow<List<DtcUi>> = _dtcs.asStateFlow()
@@ -696,12 +700,43 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         FfiSearchKind.GUIDED_CHECK -> SearchCategory.CHECK
     }
 
-    private fun isValueWarning(pid: Int, value: Double): Boolean = when (pid) {
-        0x05 -> value >= 105.0
-        0x42 -> value < 12.2 || value > 14.9
-        0x06 -> value >= 12.0 || value <= -12.0
-        else -> false
+    fun updateAlertThreshold(pid: Int, min: Double?, max: Double?) {
+        _alertThresholds.value = _alertThresholds.value.toMutableMap().apply {
+            put(pid, AlertThresholdUi(min = min, max = max))
+        }
+        recomputeSensorWarnings()
     }
+
+    fun resetAlertThreshold(pid: Int) {
+        val defaults = defaultAlertThresholds()
+        _alertThresholds.value = _alertThresholds.value.toMutableMap().apply {
+            val default = defaults[pid]
+            if (default != null) put(pid, default) else remove(pid)
+        }
+        recomputeSensorWarnings()
+    }
+
+    private fun recomputeSensorWarnings() {
+        _sensors.value = _sensors.value.map { s ->
+            s.copy(isWarning = isValueWarning(s.pid, s.value))
+        }
+    }
+
+    private fun isValueWarning(pid: Int, value: Double): Boolean {
+        val threshold = _alertThresholds.value[pid] ?: return false
+        val belowMin = threshold.min?.let { value < it } ?: false
+        val aboveMax = threshold.max?.let { value > it } ?: false
+        return belowMin || aboveMax
+    }
+
+    private fun defaultAlertThresholds(): Map<Int, AlertThresholdUi> = mapOf(
+        0x0C to AlertThresholdUi(min = null, max = 5500.0),
+        0x0D to AlertThresholdUi(min = null, max = 140.0),
+        0x05 to AlertThresholdUi(min = null, max = 105.0),
+        0x42 to AlertThresholdUi(min = 12.2, max = 14.9),
+        0x06 to AlertThresholdUi(min = -12.0, max = 12.0),
+        0x10 to AlertThresholdUi(min = null, max = 160.0),
+    )
 
     private fun initialSensors(): List<LiveSensorUi> = listOf(
         LiveSensorUi(0x0C, "RPM", "Engine RPM", 0.0, "RPM"),
