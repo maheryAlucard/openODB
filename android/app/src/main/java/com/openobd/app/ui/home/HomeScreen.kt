@@ -17,16 +17,24 @@ import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
@@ -36,6 +44,7 @@ import com.openobd.app.model.LiveSensorUi
 import com.openobd.app.model.SimScenarioUi
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     bridge: ObdCoreBridge,
@@ -45,7 +54,10 @@ fun HomeScreen(
     onOpenDiagnose: () -> Unit,
     onOpenGuidedCheck: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val status by bridge.connectionStatus.collectAsState()
+    val transportName by bridge.activeTransportName.collectAsState()
+    val lastError by bridge.lastError.collectAsState()
     val vin by bridge.vin.collectAsState()
     val dtcs by bridge.dtcs.collectAsState()
     val sensors by bridge.sensors.collectAsState()
@@ -53,7 +65,90 @@ fun HomeScreen(
     val supportedPidCount by bridge.supportedPidCount.collectAsState()
     val activeScenario by bridge.activeScenario.collectAsState()
     val activeFaultCount = dtcs.count { it.group == DtcGroup.ACTIVE }
-    val connected = status == ConnectionStatus.CONNECTED_SIMULATOR
+    val isSimulator = status == ConnectionStatus.CONNECTED_SIMULATOR
+    val connected = isSimulator || status == ConnectionStatus.CONNECTED_ADAPTER
+
+    var showConnectSheet by remember { mutableStateOf(false) }
+    var wifiHost by remember { mutableStateOf("192.168.0.10") }
+    var wifiPort by remember { mutableStateOf("35000") }
+    var btMac by remember { mutableStateOf("") }
+
+    if (showConnectSheet) {
+        ModalBottomSheet(onDismissRequest = { showConnectSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Connect OBD-II Adapter",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+
+                Button(
+                    onClick = {
+                        showConnectSheet = false
+                        bridge.toggleSimulatorConnection()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Virtual ECU (Offline Demo)")
+                }
+
+                Text("Wi-Fi ELM327 (TCP)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = wifiHost,
+                        onValueChange = { wifiHost = it },
+                        label = { Text("Host") },
+                        singleLine = true,
+                        modifier = Modifier.weight(2f),
+                    )
+                    OutlinedTextField(
+                        value = wifiPort,
+                        onValueChange = { wifiPort = it },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        showConnectSheet = false
+                        bridge.connectWifi(wifiHost, wifiPort.toIntOrNull() ?: 35000)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Connect Wi-Fi Adapter")
+                }
+
+                Text("Bluetooth Classic (MAC)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = btMac,
+                    onValueChange = { btMac = it },
+                    label = { Text("AA:BB:CC:DD:EE:FF") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (btMac.isNotBlank()) {
+                            showConnectSheet = false
+                            bridge.connectBluetooth(context, btMac)
+                        }
+                    },
+                    enabled = btMac.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                ) {
+                    Text("Connect Bluetooth Adapter")
+                }
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -111,6 +206,7 @@ fun HomeScreen(
                         Text(
                             text = when (status) {
                                 ConnectionStatus.CONNECTED_SIMULATOR -> "Connected · Virtual ECU"
+                                ConnectionStatus.CONNECTED_ADAPTER -> "Connected · $transportName"
                                 ConnectionStatus.CONNECTING -> "Connecting…"
                                 ConnectionStatus.ERROR -> "Connection error"
                                 else -> "Not connected"
@@ -138,10 +234,18 @@ fun HomeScreen(
                         text = if (connected) {
                             "VIN $vin · $activeFaultCount active fault(s)"
                         } else {
-                            "Tap below to start offline demo mode or pair an ELM327 adapter."
+                            "Tap below to start offline demo mode or connect an ELM327 adapter."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
+
+                    if (status == ConnectionStatus.ERROR && !lastError.isNullOrBlank()) {
+                        Text(
+                            text = lastError!!,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
 
                     if (connected && readiness != null) {
                         val r = readiness!!
@@ -156,7 +260,11 @@ fun HomeScreen(
                         Button(onClick = { bridge.toggleSimulatorConnection() }) {
                             Text(if (connected) "Disconnect" else "Try Demo ECU")
                         }
-                        if (connected && activeFaultCount > 0) {
+                        if (!connected) {
+                            OutlinedButton(onClick = { showConnectSheet = true }) {
+                                Text("Connect Adapter")
+                            }
+                        } else if (activeFaultCount > 0) {
                             Button(onClick = onOpenDiagnose) {
                                 Text("Inspect Faults")
                             }
@@ -167,7 +275,7 @@ fun HomeScreen(
         }
 
         // Demo Scenario Switcher when connected to Virtual ECU
-        if (connected) {
+        if (isSimulator) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(

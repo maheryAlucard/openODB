@@ -1,6 +1,10 @@
 package com.openobd.app.core
 
+import android.content.Context
 import android.os.SystemClock
+import com.openobd.app.core.transport.BluetoothClassicTransport
+import com.openobd.app.core.transport.ObdTransport
+import com.openobd.app.core.transport.WifiTcpTransport
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
 import com.openobd.app.model.DtcUi
@@ -23,14 +27,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import uniffi.obd_ffi.FfiDtcReport
 import uniffi.obd_ffi.FfiDtcSeverity
 import uniffi.obd_ffi.FfiDtcStatus
+import uniffi.obd_ffi.FfiException
 import uniffi.obd_ffi.FfiFreezeFrame
 import uniffi.obd_ffi.FfiPollPriority
 import uniffi.obd_ffi.FfiReadinessStatus
 import uniffi.obd_ffi.FfiSearchKind
 import uniffi.obd_ffi.FfiSimScenario
+import uniffi.obd_ffi.FfiTransport
 import uniffi.obd_ffi.ObdEngineHandle
 
 /**
@@ -40,9 +47,16 @@ class ObdCoreBridge {
     private val engine: ObdEngineHandle = ObdEngineHandle()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
+    private var activeExternalTransport: ObdTransport? = null
 
     private val _connectionStatus = MutableStateFlow(ConnectionStatus.DISCONNECTED)
     val connectionStatus: StateFlow<ConnectionStatus> = _connectionStatus.asStateFlow()
+
+    private val _activeTransportName = MutableStateFlow("Not connected")
+    val activeTransportName: StateFlow<String> = _activeTransportName.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
     private val _vin = MutableStateFlow("UNKNOWN")
     val vin: StateFlow<String> = _vin.asStateFlow()
@@ -97,6 +111,7 @@ class ObdCoreBridge {
 
     fun toggleSimulatorConnection() {
         if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR ||
+            _connectionStatus.value == ConnectionStatus.CONNECTED_ADAPTER ||
             _connectionStatus.value == ConnectionStatus.CONNECTING
         ) {
             disconnect()
@@ -112,37 +127,91 @@ class ObdCoreBridge {
         }
     }
 
-    private fun connectScenario(scenario: SimScenarioUi) {
+    fun connectWifi(host: String = "192.168.0.10", port: Int = 35000) {
+        connectExternalTransport(WifiTcpTransport(host = host.trim(), port = port))
+    }
+
+    fun connectBluetooth(context: Context, address: String) {
+        connectExternalTransport(BluetoothClassicTransport(context.applicationContext, address))
+    }
+
+    private fun connectExternalTransport(transport: ObdTransport) {
         pollJob?.cancel()
         pollJob = null
+        _lastError.value = null
         _connectionStatus.value = ConnectionStatus.CONNECTING
+        _activeTransportName.value = transport.name
+
         scope.launch {
             runCatching {
-                val detectedVin = engine.connectSimulatorScenario(scenario.toFfi())
-                _vin.value = detectedVin
+                activeExternalTransport?.disconnect()
+                transport.connect().getOrThrow()
+                activeExternalTransport = transport
 
-                val discovered = engine.discoverSupportedPids()
-                _supportedPidCount.value = discovered.size
-                _readiness.value = engine.readReadiness().toUi()
-
-                trackedSubscriptions.forEach { (pid, priority) ->
-                    engine.subscribePid(pid.toUByte(), priority)
-                }
-
-                _dtcs.value = engine.scanDtcs().map { it.toUi() }
-                _freezeFrame.value = engine.readFreezeFrame()?.toUi()
-                _connectionStatus.value = ConnectionStatus.CONNECTED_SIMULATOR
-                startPollingLoop()
-            }.onFailure {
+                val detectedVin = engine.connectExternal(FfiTransportAdapter(transport))
+                finishConnectedSetup(detectedVin, ConnectionStatus.CONNECTED_ADAPTER, transport.name)
+            }.onFailure { err ->
+                runCatching { transport.disconnect() }
+                activeExternalTransport = null
+                _lastError.value = err.message ?: "Unable to connect to adapter"
+                _activeTransportName.value = "Connection failed"
                 _connectionStatus.value = ConnectionStatus.ERROR
             }
         }
     }
 
+    private fun connectScenario(scenario: SimScenarioUi) {
+        pollJob?.cancel()
+        pollJob = null
+        _lastError.value = null
+        _connectionStatus.value = ConnectionStatus.CONNECTING
+        _activeTransportName.value = "Virtual ECU"
+
+        scope.launch {
+            runCatching {
+                activeExternalTransport?.disconnect()
+                activeExternalTransport = null
+
+                val detectedVin = engine.connectSimulatorScenario(scenario.toFfi())
+                finishConnectedSetup(detectedVin, ConnectionStatus.CONNECTED_SIMULATOR, "Virtual ECU")
+            }.onFailure { err ->
+                _lastError.value = err.message ?: "Simulator error"
+                _connectionStatus.value = ConnectionStatus.ERROR
+            }
+        }
+    }
+
+    private fun finishConnectedSetup(
+        detectedVin: String,
+        targetStatus: ConnectionStatus,
+        label: String,
+    ) {
+        _vin.value = detectedVin
+        _activeTransportName.value = label
+
+        val discoveredCount = runCatching { engine.discoverSupportedPids().size }.getOrDefault(0)
+        _supportedPidCount.value = discoveredCount
+        _readiness.value = runCatching { engine.readReadiness().toUi() }.getOrNull()
+
+        trackedSubscriptions.forEach { (pid, priority) ->
+            engine.subscribePid(pid.toUByte(), priority)
+        }
+
+        _dtcs.value = runCatching { engine.scanDtcs().map { it.toUi() } }.getOrDefault(emptyList())
+        _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
+        _connectionStatus.value = targetStatus
+        startPollingLoop()
+    }
+
     private fun startPollingLoop() {
         pollJob?.cancel()
         pollJob = scope.launch {
-            while (isActive && _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) {
+            while (
+                isActive && (
+                    _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR ||
+                        _connectionStatus.value == ConnectionStatus.CONNECTED_ADAPTER
+                    )
+            ) {
                 val nowMs = SystemClock.elapsedRealtime().toULong()
                 runCatching {
                     val readings = engine.pollOnce(nowMs)
@@ -179,9 +248,12 @@ class ObdCoreBridge {
         pollJob = null
         scope.launch {
             engine.disconnect()
+            activeExternalTransport?.disconnect()
+            activeExternalTransport = null
             _readiness.value = null
             _freezeFrame.value = null
             _supportedPidCount.value = 0
+            _activeTransportName.value = "Not connected"
             _connectionStatus.value = ConnectionStatus.DISCONNECTED
         }
     }
@@ -191,8 +263,8 @@ class ObdCoreBridge {
             runCatching {
                 engine.clearDtcs()
                 _dtcs.value = engine.scanDtcs().map { it.toUi() }
-                _readiness.value = engine.readReadiness().toUi()
-                _freezeFrame.value = engine.readFreezeFrame()?.toUi()
+                _readiness.value = runCatching { engine.readReadiness().toUi() }.getOrNull()
+                _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
             }
         }
     }
@@ -219,7 +291,19 @@ class ObdCoreBridge {
     fun close() {
         pollJob?.cancel()
         engine.disconnect()
+        runBlocking { activeExternalTransport?.disconnect() }
+        activeExternalTransport = null
         scope.cancel()
+    }
+
+    private class FfiTransportAdapter(
+        private val transport: ObdTransport,
+    ) : FfiTransport {
+        override fun sendCommand(cmd: String): String = runBlocking {
+            transport.sendCommand(cmd).getOrElse { err ->
+                throw FfiException.Message(err.message ?: "Transport command failed")
+            }
+        }
     }
 
     private fun SimScenarioUi.toFfi(): FfiSimScenario = when (this) {

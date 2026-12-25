@@ -654,6 +654,29 @@ internal open class UniffiForeignFutureStructVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceFfiTransportMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`cmd`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("sendCommand", "uniffiFree")
+internal open class UniffiVTableCallbackInterfaceFfiTransport(
+    @JvmField internal var `sendCommand`: UniffiCallbackInterfaceFfiTransportMethod0? = null,
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+) : Structure() {
+    class UniffiByValue(
+        `sendCommand`: UniffiCallbackInterfaceFfiTransportMethod0? = null,
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    ): UniffiVTableCallbackInterfaceFfiTransport(`sendCommand`,`uniffiFree`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceFfiTransport) {
+        `sendCommand` = other.`sendCommand`
+        `uniffiFree` = other.`uniffiFree`
+    }
+
+}
+
+
+
+
 
 
 
@@ -756,6 +779,7 @@ internal interface UniffiLib : Library {
             .also { lib: UniffiLib ->
                 uniffiCheckContractApiVersion(lib)
                 uniffiCheckApiChecksums(lib)
+                uniffiCallbackInterfaceFfiTransport.register(lib)
                 }
         }
         
@@ -773,6 +797,8 @@ internal interface UniffiLib : Library {
     ): Pointer
     fun uniffi_obd_ffi_fn_method_obdenginehandle_clear_dtcs(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_connect_external(`ptr`: Pointer,`transport`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_connect_simulator(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_connect_simulator_scenario(`ptr`: Pointer,`scenario`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -800,6 +826,8 @@ internal interface UniffiLib : Library {
     fun uniffi_obd_ffi_fn_method_obdenginehandle_subscribe_pid(`ptr`: Pointer,`pid`: Byte,`priority`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_obd_ffi_fn_method_obdenginehandle_unsubscribe_pid(`ptr`: Pointer,`pid`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_obd_ffi_fn_init_callback_vtable_ffitransport(`vtable`: UniffiVTableCallbackInterfaceFfiTransport,
     ): Unit
     fun ffi_obd_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -915,6 +943,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_clear_dtcs(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_connect_external(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_connect_simulator(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_connect_simulator_scenario(
@@ -945,6 +975,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_obd_ffi_checksum_constructor_obdenginehandle_new(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_ffitransport_send_command(
+    ): Short
     fun ffi_obd_ffi_uniffi_contract_version(
     ): Int
     
@@ -963,6 +995,9 @@ private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_clear_dtcs() != 59312.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_connect_external() != 27923.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_connect_simulator() != 2040.toShort()) {
@@ -1008,6 +1043,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_constructor_obdenginehandle_new() != 6038.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_ffitransport_send_command() != 36208.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1417,6 +1455,8 @@ public interface ObdEngineHandleInterface {
     
     fun `clearDtcs`()
     
+    fun `connectExternal`(`transport`: FfiTransport): kotlin.String
+    
     fun `connectSimulator`(): kotlin.String
     
     fun `connectSimulatorScenario`(`scenario`: FfiSimScenario): kotlin.String
@@ -1549,6 +1589,19 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
 }
     }
     
+    
+
+    
+    @Throws(FfiException::class)override fun `connectExternal`(`transport`: FfiTransport): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_connect_external(
+        it, FfiConverterTypeFfiTransport.lower(`transport`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -2356,6 +2409,98 @@ public object FfiConverterTypeFfiSimScenario: FfiConverterRustBuffer<FfiSimScena
 }
 
 
+
+
+
+
+
+/**
+ * Callback interface implemented by Android (Kotlin) / iOS (Swift) transports.
+ */
+public interface FfiTransport {
+    
+    fun `sendCommand`(`cmd`: kotlin.String): kotlin.String
+    
+    companion object
+}
+
+// Magic number for the Rust proxy to call using the same mechanism as every other method,
+// to free the callback once it's dropped by Rust.
+internal const val IDX_CALLBACK_FREE = 0
+// Callback return codes
+internal const val UNIFFI_CALLBACK_SUCCESS = 0
+internal const val UNIFFI_CALLBACK_ERROR = 1
+internal const val UNIFFI_CALLBACK_UNEXPECTED_ERROR = 2
+
+/**
+ * @suppress
+ */
+public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: FfiConverter<CallbackInterface, Long> {
+    internal val handleMap = UniffiHandleMap<CallbackInterface>()
+
+    internal fun drop(handle: Long) {
+        handleMap.remove(handle)
+    }
+
+    override fun lift(value: Long): CallbackInterface {
+        return handleMap.get(value)
+    }
+
+    override fun read(buf: ByteBuffer) = lift(buf.getLong())
+
+    override fun lower(value: CallbackInterface) = handleMap.insert(value)
+
+    override fun allocationSize(value: CallbackInterface) = 8UL
+
+    override fun write(value: CallbackInterface, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceFfiTransport {
+    internal object `sendCommand`: UniffiCallbackInterfaceFfiTransportMethod0 {
+        override fun callback(`uniffiHandle`: Long,`cmd`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeFfiTransport.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`sendCommand`(
+                    FfiConverterString.lift(`cmd`),
+                )
+            }
+            val writeReturn = { value: kotlin.String -> uniffiOutReturn.setValue(FfiConverterString.lower(value)) }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: FfiException -> FfiConverterTypeFfiError.lower(e) }
+            )
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeFfiTransport.handleMap.remove(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceFfiTransport.UniffiByValue(
+        `sendCommand`,
+        uniffiFree,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_obd_ffi_fn_init_callback_vtable_ffitransport(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeFfiTransport: FfiConverterCallbackInterface<FfiTransport>()
 
 
 
