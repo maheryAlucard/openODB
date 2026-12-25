@@ -29,6 +29,7 @@ data class CarDashboardPrefs(
     val themeOverride: ThemeOverride = ThemeOverride.AUTO,
     val keepScreenOnInCarMode: Boolean = true,
     val autoReconnectOnLaunch: Boolean = true,
+    val perVinLayoutsEnabled: Boolean = false,
 )
 
 fun detectDeviceFormFactor(

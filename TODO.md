@@ -149,7 +149,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
   - Build a zero-scroll `CarDashboardHomeScreen` tailored for landscape Android head units and tablets (and responsive to split-screen)
   - Add compact top status bar (connection pill + 1-tap reconnect, VIN/vehicle badge, glowing MIL/DTC fault chip, quick mode/edit/finder buttons)
   - Render dual Canvas radial/arc Hero Gauges (default: Speed + RPM with warning zones and tabular numerals) alongside a customizable 4–6 slot widget grid with driver-sized (`>= 56 dp`) touch targets
-- [ ] **Step 12.3 — Customizable Dashboard Widgets, Presets & Persistence (`android`)**:
+- [x] **Step 12.3 — Customizable Dashboard Widgets, Presets & Persistence (`android`)**:
   - Support per-slot widget customization via an "Edit Dashboard" sheet / long-press: pick any live PID sensor or utility widget (`Trip & Fuel`, `Vehicle Health / MIL`, `Quick Actions`) and widget style (`Arc Gauge`, `Digital + Bar`, `Mini Sparkline`)
   - Add 1-tap dashboard presets (*Daily Driver*, *Sport / Performance*, *Health & Temps*, *Minimal Split-Screen*) and persist layouts in `SharedPreferences` (with optional per-VIN layout profiles)
 - [ ] **Step 12.4 — Head-Unit Auto-Reconnect, Safety Guardrails & Polish (`android`)**:

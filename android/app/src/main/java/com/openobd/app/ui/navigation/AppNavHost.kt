@@ -146,6 +146,7 @@ fun AppNavHost(bridge: ObdCoreBridge, dashboardPrefs: CarDashboardPreferences) {
             AppTab.HOME -> if (isCarDashboardActive) {
                 CarDashboardHomeScreen(
                     bridge = bridge,
+                    dashboardPrefs = dashboardPrefs,
                     modifier = mod,
                     detectedFormFactor = detectedFormFactor,
                     onToggleCarMode = { dashboardPrefs.toggleQuickCarMode(isCarDashboardActive) },
