@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -53,6 +56,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +88,7 @@ fun LiveDashboardScreen(
 
     val view = LocalView.current
     val activity = LocalContext.current.findActivity()
+    val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
 
     DisposableEffect(view, activity, hudMirror) {
         view.keepScreenOn = hudMirror
@@ -211,80 +216,92 @@ fun LiveDashboardScreen(
             )
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(sensors, key = { it.pid }) { s ->
-                val threshold = thresholds[s.pid]
-                val accentColor = if (s.isWarning) {
-                    MaterialTheme.colorScheme.error
+        val renderSensorCard: @Composable (LiveSensorUi) -> Unit = { s ->
+            val threshold = thresholds[s.pid]
+            val accentColor = if (s.isWarning) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+            val openEditor = {
+                editingSensor = s
+                minInput = threshold?.min?.let { formatLimit(it) } ?: ""
+                maxInput = threshold?.max?.let { formatLimit(it) } ?: ""
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = if (s.isWarning) {
+                    CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                    )
                 } else {
-                    MaterialTheme.colorScheme.primary
-                }
-                val openEditor = {
-                    editingSensor = s
-                    minInput = threshold?.min?.let { formatLimit(it) } ?: ""
-                    maxInput = threshold?.max?.let { formatLimit(it) } ?: ""
-                }
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = if (s.isWarning) {
-                        CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
-                        )
-                    } else {
-                        CardDefaults.cardColors()
-                    },
+                    CardDefaults.cardColors()
+                },
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(s.plainName, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = "PID 01${s.pid.toString(16).uppercase().padStart(2, '0')} · ${s.shortName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "${formatSensorValue(s)} ${s.unit}",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accentColor,
-                                )
-                                TextButton(onClick = openEditor) {
-                                    Text("Alert")
-                                }
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(s.plainName, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "PID 01${s.pid.toString(16).uppercase().padStart(2, '0')} · ${s.shortName}",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
                         }
-
-                        if (viewMode == LiveViewMode.CHARTS) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            SensorLineChart(
-                                samples = s.history,
-                                lineColor = accentColor,
-                                gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                                unit = s.unit,
-                                modifier = Modifier.fillMaxWidth(),
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${formatSensorValue(s)} ${s.unit}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor,
                             )
-                        } else {
-                            SensorGaugeView(
-                                sensor = s,
-                                threshold = threshold,
-                                accentColor = accentColor,
-                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-                                warningColor = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            TextButton(onClick = openEditor) {
+                                Text("Alert")
+                            }
                         }
                     }
+
+                    if (viewMode == LiveViewMode.CHARTS) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        SensorLineChart(
+                            samples = s.history,
+                            lineColor = accentColor,
+                            gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                            unit = s.unit,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        SensorGaugeView(
+                            sensor = s,
+                            threshold = threshold,
+                            accentColor = accentColor,
+                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+                            warningColor = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
+            }
+        }
+
+        if (isWideScreen) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                gridItems(sensors, key = { it.pid }) { s -> renderSensorCard(s) }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(sensors, key = { it.pid }) { s -> renderSensorCard(s) }
             }
         }
     }

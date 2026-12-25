@@ -1,5 +1,8 @@
 package com.openobd.app.ui.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assessment
@@ -9,6 +12,8 @@ import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.ui.diagnose.DiagnoseScreen
 import com.openobd.app.ui.finder.SmartFinderScreen
@@ -38,6 +44,7 @@ fun AppNavHost(bridge: ObdCoreBridge) {
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSmartFinder by remember { mutableStateOf(false) }
     var activeGuidedCheckId by remember { mutableStateOf<String?>(null) }
+    val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
 
     if (showSmartFinder) {
         SmartFinderScreen(
@@ -79,21 +86,7 @@ fun AppNavHost(bridge: ObdCoreBridge) {
         return
     }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                AppTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentTab == tab,
-                        onClick = { currentTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                    )
-                }
-            }
-        },
-    ) { innerPadding ->
-        val mod = Modifier.padding(innerPadding)
+    val renderActiveTab: @Composable (Modifier) -> Unit = { mod ->
         when (currentTab) {
             AppTab.HOME -> HomeScreen(
                 bridge = bridge,
@@ -118,6 +111,41 @@ fun AppNavHost(bridge: ObdCoreBridge) {
                 bridge = bridge,
                 modifier = mod,
             )
+        }
+    }
+
+    if (isWideScreen) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            NavigationRail {
+                AppTab.entries.forEach { tab ->
+                    NavigationRailItem(
+                        selected = currentTab == tab,
+                        onClick = { currentTab = tab },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                    )
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                renderActiveTab(Modifier)
+            }
+        }
+    } else {
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    AppTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = currentTab == tab,
+                            onClick = { currentTab = tab },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) },
+                        )
+                    }
+                }
+            },
+        ) { innerPadding ->
+            renderActiveTab(Modifier.padding(innerPadding))
         }
     }
 }
