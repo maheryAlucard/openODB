@@ -32,6 +32,7 @@ import com.openobd.app.ui.guided.GuidedCheckScreen
 import com.openobd.app.ui.home.HomeScreen
 import com.openobd.app.ui.live.LiveDashboardScreen
 import com.openobd.app.ui.sessions.SessionsScreen
+import com.openobd.app.ui.tuning.TuningScreen
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Outlined.Home),
@@ -45,11 +46,17 @@ fun AppNavHost(bridge: ObdCoreBridge) {
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSmartFinder by remember { mutableStateOf(false) }
     var showConnDiag by remember { mutableStateOf(false) }
+    var showTuning by remember { mutableStateOf(false) }
     var activeGuidedCheckId by remember { mutableStateOf<String?>(null) }
     val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
 
     if (showConnDiag) {
         ConnectionDiagnosticsScreen(bridge = bridge, onClose = { showConnDiag = false })
+        return
+    }
+
+    if (showTuning) {
+        TuningScreen(bridge = bridge, onClose = { showTuning = false })
         return
     }
 
@@ -100,6 +107,7 @@ fun AppNavHost(bridge: ObdCoreBridge) {
                 modifier = mod,
                 onOpenFinder = { showSmartFinder = true },
                 onOpenConnectionDiagnostics = { showConnDiag = true },
+                onOpenTuning = { showTuning = true },
                 onOpenLive = { currentTab = AppTab.LIVE },
                 onOpenDiagnose = { currentTab = AppTab.DIAGNOSE },
                 onOpenGuidedCheck = { checkId -> activeGuidedCheckId = checkId },

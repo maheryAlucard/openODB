@@ -103,6 +103,8 @@ enum class SimScenarioUi(val label: String) {
     WEAK_BATTERY("Weak Battery"),
     LEAN_TRIM("Lean Trim"),
     HEALTHY("Healthy"),
+    WOT_PULL("WOT Pull"),
+    STAGE1_BOOST("Stage 1 Boost"),
 }
 
 data class PairedDeviceUi(
@@ -154,4 +156,57 @@ data class WebhookConfigUi(
     val url: String = "",
     val bearerToken: String = "",
     val lastStatus: String? = null,
+)
+
+data class VehicleDynamicsUi(
+    val curbWeightKg: Double = 1500.0,
+    val dragCoefficient: Double = 0.30,
+    val frontalAreaM2: Double = 2.20,
+    val rollingResistance: Double = 0.015,
+    val drivetrainLossPct: Double = 15.0,
+    val airDensityKgM3: Double = 1.225,
+    val wotThrottleThresholdPct: Double = 75.0,
+)
+
+data class AccelRunUi(
+    val metricLabel: String,
+    val elapsedSec: Double,
+    val endSpeedKmh: Double,
+    val isDistanceRun: Boolean,
+)
+
+data class DynoPointUi(
+    val rpm: Float,
+    val wheelHp: Float,
+    val crankHp: Float,
+    val wheelTorqueNm: Float,
+    val crankTorqueNm: Float,
+)
+
+data class DynoPullUi(
+    val peakWheelHp: Double,
+    val peakWheelHpRpm: Double,
+    val peakCrankHp: Double,
+    val peakWheelTorqueNm: Double,
+    val peakTorqueRpm: Double,
+    val peakCrankTorqueNm: Double,
+    val points: List<DynoPointUi>,
+)
+
+data class TunerProfileUi(
+    val id: String,
+    val name: String,
+    val description: String,
+    val pidCount: Int,
+)
+
+data class TunerLiveStripUi(
+    val rpm: Double? = null,
+    val speedKmh: Double? = null,
+    val boostKpa: Double? = null,
+    val afr: Double? = null,
+    val timingDeg: Double? = null,
+    val throttlePct: Double? = null,
+    val stftPct: Double? = null,
+    val ltftPct: Double? = null,
 )

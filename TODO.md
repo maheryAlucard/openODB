@@ -100,7 +100,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
   - Add Datazap / MegaLogViewer-compatible wide-table CSV exporter with synchronized timestamp rows and tuner-standard headers
   - Add `Pre-Tune & Post-Tune Health Check` guided flow in `core/obd-catalog` (checks zero misfire/fuel DTCs, STFT/LTFT within `±8%`, battery voltage, coolant operating temp, IAT/boost sanity)
   - Add `WotPull` / `Stage1Boost` scenario preset in `core/obd-sim` for offline testing without a vehicle
-- [ ] **Step 8.3 — Android Performance & Tuning Companion UI**:
+- [x] **Step 8.3 — Android Performance & Tuning Companion UI**:
   - Add a Performance & Tuning screen with live acceleration timer card and best-run history
   - Add Virtual Dyno pull recorder with Compose `Canvas` HP/Torque curve chart and vehicle weight/aero settings in `GarageRepository`
   - Add 1-tap Tuner Log mode (high-rate Boost / AFR / Timing / Fuel Trim strip + direct Datazap CSV export)

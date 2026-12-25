@@ -1,6 +1,7 @@
 package com.openobd.app.core
 
 import android.content.Context
+import com.openobd.app.model.VehicleDynamicsUi
 import com.openobd.app.model.VehicleProfileUi
 import com.openobd.app.model.WebhookConfigUi
 import org.json.JSONArray
@@ -176,6 +177,35 @@ class GarageRepository(context: Context) {
         prefs.edit().putString(KEY_WEBHOOK_CONFIG, obj.toString()).apply()
     }
 
+    fun loadVehicleDynamics(): VehicleDynamicsUi {
+        val raw = prefs.getString(KEY_VEHICLE_DYNAMICS, null) ?: return VehicleDynamicsUi()
+        return runCatching {
+            val obj = JSONObject(raw)
+            VehicleDynamicsUi(
+                curbWeightKg = obj.optDouble("curbWeightKg", 1500.0),
+                dragCoefficient = obj.optDouble("dragCoefficient", 0.30),
+                frontalAreaM2 = obj.optDouble("frontalAreaM2", 2.20),
+                rollingResistance = obj.optDouble("rollingResistance", 0.015),
+                drivetrainLossPct = obj.optDouble("drivetrainLossPct", 15.0),
+                airDensityKgM3 = obj.optDouble("airDensityKgM3", 1.225),
+                wotThrottleThresholdPct = obj.optDouble("wotThrottleThresholdPct", 75.0),
+            )
+        }.getOrDefault(VehicleDynamicsUi())
+    }
+
+    fun saveVehicleDynamics(dynamics: VehicleDynamicsUi) {
+        val obj = JSONObject().apply {
+            put("curbWeightKg", dynamics.curbWeightKg)
+            put("dragCoefficient", dynamics.dragCoefficient)
+            put("frontalAreaM2", dynamics.frontalAreaM2)
+            put("rollingResistance", dynamics.rollingResistance)
+            put("drivetrainLossPct", dynamics.drivetrainLossPct)
+            put("airDensityKgM3", dynamics.airDensityKgM3)
+            put("wotThrottleThresholdPct", dynamics.wotThrottleThresholdPct)
+        }
+        prefs.edit().putString(KEY_VEHICLE_DYNAMICS, obj.toString()).apply()
+    }
+
     private fun loadStringList(key: String): List<String> {
         val raw = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
@@ -211,6 +241,7 @@ class GarageRepository(context: Context) {
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val KEY_PINNED_SHORTCUTS = "pinned_shortcuts"
         private const val KEY_WEBHOOK_CONFIG = "webhook_config"
+        private const val KEY_VEHICLE_DYNAMICS = "vehicle_dynamics_v1"
         private const val MAX_RECENT_SEARCHES = 8
     }
 }

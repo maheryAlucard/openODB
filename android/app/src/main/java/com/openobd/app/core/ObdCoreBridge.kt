@@ -9,11 +9,14 @@ import com.openobd.app.core.transport.BluetoothClassicTransport
 import com.openobd.app.core.transport.ObdTransport
 import com.openobd.app.core.transport.UsbSerialTransport
 import com.openobd.app.core.transport.WifiTcpTransport
+import com.openobd.app.model.AccelRunUi
 import com.openobd.app.model.AlertThresholdUi
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
 import com.openobd.app.model.DtcHistoryItemUi
 import com.openobd.app.model.DtcUi
+import com.openobd.app.model.DynoPointUi
+import com.openobd.app.model.DynoPullUi
 import com.openobd.app.model.FreezeFrameUi
 import com.openobd.app.model.GpsFixUi
 import com.openobd.app.model.GuidedCheckUi
@@ -27,6 +30,9 @@ import com.openobd.app.model.SavedSessionUi
 import com.openobd.app.model.SearchCategory
 import com.openobd.app.model.SimScenarioUi
 import com.openobd.app.model.SmartFinderResult
+import com.openobd.app.model.TunerLiveStripUi
+import com.openobd.app.model.TunerProfileUi
+import com.openobd.app.model.VehicleDynamicsUi
 import com.openobd.app.model.VehicleProfileUi
 import com.openobd.app.model.WebhookConfigUi
 import kotlinx.coroutines.CancellationException
@@ -44,9 +50,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.obd_ffi.FfiAccelMetric
+import uniffi.obd_ffi.FfiAccelRunResult
 import uniffi.obd_ffi.FfiDtcReport
 import uniffi.obd_ffi.FfiDtcSeverity
 import uniffi.obd_ffi.FfiDtcStatus
+import uniffi.obd_ffi.FfiDynoPullSummary
 import uniffi.obd_ffi.FfiException
 import uniffi.obd_ffi.FfiFreezeFrame
 import uniffi.obd_ffi.FfiMode06Test
@@ -55,6 +64,8 @@ import uniffi.obd_ffi.FfiReadinessStatus
 import uniffi.obd_ffi.FfiSearchKind
 import uniffi.obd_ffi.FfiSimScenario
 import uniffi.obd_ffi.FfiTransport
+import uniffi.obd_ffi.FfiTunerProfileId
+import uniffi.obd_ffi.FfiVehicleDynamics
 import uniffi.obd_ffi.ObdEngineHandle
 
 /**
@@ -146,7 +157,36 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private val _webhookConfig = MutableStateFlow(garageRepo?.loadWebhookConfig() ?: WebhookConfigUi())
     val webhookConfig: StateFlow<WebhookConfigUi> = _webhookConfig.asStateFlow()
 
+    private val _vehicleDynamics = MutableStateFlow(garageRepo?.loadVehicleDynamics() ?: VehicleDynamicsUi())
+    val vehicleDynamics: StateFlow<VehicleDynamicsUi> = _vehicleDynamics.asStateFlow()
+
+    private val _accelRuns = MutableStateFlow<List<AccelRunUi>>(emptyList())
+    val accelRuns: StateFlow<List<AccelRunUi>> = _accelRuns.asStateFlow()
+
+    private val _lastDynoPull = MutableStateFlow<DynoPullUi?>(null)
+    val lastDynoPull: StateFlow<DynoPullUi?> = _lastDynoPull.asStateFlow()
+
+    private val _activeTunerProfileId = MutableStateFlow<String?>(null)
+    val activeTunerProfileId: StateFlow<String?> = _activeTunerProfileId.asStateFlow()
+
+    private val _tunerLiveStrip = MutableStateFlow(TunerLiveStripUi())
+    val tunerLiveStrip: StateFlow<TunerLiveStripUi> = _tunerLiveStrip.asStateFlow()
+
+    val tunerProfiles: List<TunerProfileUi> = engine.tunerProfiles().map { p ->
+        TunerProfileUi(
+            id = p.id.name,
+            name = p.name,
+            description = p.description,
+            pidCount = p.pidList.size,
+        )
+    }
+
+    private val latestPidValues = mutableMapOf<Int, Double>()
     private val recordedRows = mutableListOf<RecordedRow>()
+
+    init {
+        engine.configureVirtualDyno(_vehicleDynamics.value.toFfi())
+    }
 
     val guidedChecks: List<GuidedCheckUi> = engine.guidedChecks().map { c ->
         GuidedCheckUi(
@@ -363,6 +403,36 @@ class ObdCoreBridge(private val appContext: Context? = null) {
                     consecutiveFailures = 0
                     if (readings.isNotEmpty()) {
                         val readingByPid = readings.associateBy { it.pid.toInt() and 0xFF }
+                        synchronized(latestPidValues) {
+                            readingByPid.forEach { (pid, r) -> latestPidValues[pid] = r.value }
+                            val mapKpa = latestPidValues[0x0B]
+                            val baroKpa = latestPidValues[0x33] ?: DEFAULT_BARO_KPA
+                            val lambda = latestPidValues[0x44]
+                            _tunerLiveStrip.value = TunerLiveStripUi(
+                                rpm = latestPidValues[0x0C],
+                                speedKmh = latestPidValues[0x0D],
+                                boostKpa = mapKpa?.let { it - baroKpa },
+                                afr = lambda?.let { it * GAS_STOICH_AFR },
+                                timingDeg = latestPidValues[0x0E],
+                                throttlePct = latestPidValues[0x11],
+                                stftPct = latestPidValues[0x06],
+                                ltftPct = latestPidValues[0x07],
+                            )
+                        }
+                        readingByPid[0x0D]?.let { spd ->
+                            val completed = engine.updatePerformance(nowMs, spd.value)
+                            if (completed.isNotEmpty()) {
+                                _accelRuns.value = engine.bestPerformanceRuns().map { it.toUi() }
+                            }
+                        }
+                        val dynSpeed = synchronized(latestPidValues) { latestPidValues[0x0D] }
+                        val dynRpm = synchronized(latestPidValues) { latestPidValues[0x0C] }
+                        val dynThrottle = synchronized(latestPidValues) { latestPidValues[0x11] }
+                        if (dynSpeed != null && dynRpm != null && dynThrottle != null) {
+                            engine.updateVirtualDyno(nowMs, dynSpeed, dynRpm, dynThrottle)?.let { pull ->
+                                _lastDynoPull.value = pull.toUi()
+                            }
+                        }
                         val updated = _sensors.value.map { current ->
                             val reading = readingByPid[current.pid]
                             if (reading != null) {
@@ -756,7 +826,55 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         SimScenarioUi.MISFIRE -> FfiSimScenario.CYLINDER1_MISFIRE
         SimScenarioUi.WEAK_BATTERY -> FfiSimScenario.WEAK_ALTERNATOR
         SimScenarioUi.LEAN_TRIM -> FfiSimScenario.LEAN_FUEL_TRIM
+        SimScenarioUi.WOT_PULL -> FfiSimScenario.WOT_PULL
+        SimScenarioUi.STAGE1_BOOST -> FfiSimScenario.STAGE1_BOOST
     }
+
+    private fun VehicleDynamicsUi.toFfi(): FfiVehicleDynamics = FfiVehicleDynamics(
+        curbWeightKg = curbWeightKg,
+        dragCoefficient = dragCoefficient,
+        frontalAreaM2 = frontalAreaM2,
+        rollingResistance = rollingResistance,
+        drivetrainLossPct = drivetrainLossPct,
+        airDensityKgM3 = airDensityKgM3,
+        wotThrottleThresholdPct = wotThrottleThresholdPct,
+    )
+
+    private fun FfiAccelRunResult.toUi(): AccelRunUi {
+        val (label, isDistance) = when (metric) {
+            FfiAccelMetric.ZERO_TO60_KMH -> "0–60 km/h" to false
+            FfiAccelMetric.ZERO_TO100_KMH -> "0–100 km/h" to false
+            FfiAccelMetric.HUNDRED_TO200_KMH -> "100–200 km/h" to false
+            FfiAccelMetric.ZERO_TO60_MPH -> "0–60 mph" to false
+            FfiAccelMetric.SIXTY_TO130_MPH -> "60–130 mph" to false
+            FfiAccelMetric.EIGHTH_MILE -> "1/8 mile" to true
+            FfiAccelMetric.QUARTER_MILE -> "1/4 mile" to true
+        }
+        return AccelRunUi(
+            metricLabel = label,
+            elapsedSec = elapsedMs.toDouble() / 1000.0,
+            endSpeedKmh = endSpeedKmh,
+            isDistanceRun = isDistance,
+        )
+    }
+
+    private fun FfiDynoPullSummary.toUi(): DynoPullUi = DynoPullUi(
+        peakWheelHp = peakWheelHp,
+        peakWheelHpRpm = peakWheelHpRpm,
+        peakCrankHp = peakCrankHp,
+        peakWheelTorqueNm = peakWheelTorqueNm,
+        peakTorqueRpm = peakTorqueRpm,
+        peakCrankTorqueNm = peakCrankTorqueNm,
+        points = points.map { p ->
+            DynoPointUi(
+                rpm = p.rpm.toFloat(),
+                wheelHp = p.wheelHp.toFloat(),
+                crankHp = p.crankHp.toFloat(),
+                wheelTorqueNm = p.wheelTorqueNm.toFloat(),
+                crankTorqueNm = p.crankTorqueNm.toFloat(),
+            )
+        },
+    )
 
     private fun FfiReadinessStatus.toUi(): ReadinessUi = ReadinessUi(
         milOn = milOn,
@@ -811,6 +929,44 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         recomputeSensorWarnings()
     }
 
+    fun resetPerformanceRuns() {
+        engine.resetPerformance()
+        _accelRuns.value = emptyList()
+    }
+
+    fun updateVehicleDynamics(dynamics: VehicleDynamicsUi) {
+        _vehicleDynamics.value = dynamics
+        garageRepo?.saveVehicleDynamics(dynamics)
+        engine.configureVirtualDyno(dynamics.toFfi())
+    }
+
+    fun finishVirtualDynoPull() {
+        engine.finishVirtualDynoPull()?.let { pull ->
+            _lastDynoPull.value = pull.toUi()
+        }
+    }
+
+    fun activateTunerProfile(profileId: String) {
+        val ffiId = FfiTunerProfileId.entries.find { it.name == profileId } ?: return
+        engine.applyTunerProfile(ffiId)
+        _activeTunerProfileId.value = profileId
+    }
+
+    fun deactivateTunerProfile() {
+        _activeTunerProfileId.value = null
+        trackedSubscriptions.forEach { (pid, priority) ->
+            engine.subscribePid(pid.toUByte(), priority)
+        }
+    }
+
+    fun exportTunerCsv(includeDerived: Boolean = true): String =
+        engine.exportTunerCsv(ByteArray(0), includeDerived)
+
+    fun startStage1Demo() {
+        _activeScenario.value = SimScenarioUi.STAGE1_BOOST
+        connectScenario(SimScenarioUi.STAGE1_BOOST)
+    }
+
     fun resetAlertThreshold(pid: Int) {
         val defaults = defaultAlertThresholds()
         _alertThresholds.value = _alertThresholds.value.toMutableMap().apply {
@@ -860,6 +1016,8 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         private const val RECONNECT_BASE_DELAY_MS = 1_000L
         private const val RECONNECT_MAX_DELAY_MS = 30_000L
         private const val WEBHOOK_MIN_INTERVAL_MS = 5_000L
+        private const val DEFAULT_BARO_KPA = 101.325
+        private const val GAS_STOICH_AFR = 14.7
         private val OBD_KEYWORDS = listOf(
             "OBD", "ELM", "VLINK", "VEEPEAK", "KONNWEI", "CARISTA", "OBDLINK", "BFIX", "VGATE",
         )

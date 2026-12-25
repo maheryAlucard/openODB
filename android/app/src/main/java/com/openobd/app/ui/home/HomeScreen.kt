@@ -64,6 +64,7 @@ fun HomeScreen(
     onOpenDiagnose: () -> Unit,
     onOpenGuidedCheck: (String) -> Unit,
     onOpenConnectionDiagnostics: () -> Unit = {},
+    onOpenTuning: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val status by bridge.connectionStatus.collectAsState()
@@ -390,6 +391,13 @@ fun HomeScreen(
                         ) {
                             Text("Connection diagnostics")
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenTuning,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Performance & Tuning")
                     }
 
                     if (connected && readiness != null) {

@@ -771,6 +771,26 @@ internal open class UniffiVTableCallbackInterfaceFfiTransport(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -797,7 +817,13 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_obd_ffi_fn_constructor_obdenginehandle_new(uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_apply_tuner_profile(`ptr`: Pointer,`profile`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_best_performance_runs(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_clear_dtcs(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_configure_virtual_dyno(`ptr`: Pointer,`dynamics`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_obd_ffi_fn_method_obdenginehandle_connect_external(`ptr`: Pointer,`transport`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -809,9 +835,15 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_obd_ffi_fn_method_obdenginehandle_discover_supported_pids(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_export_tuner_csv(`ptr`: Pointer,`pids`: RustBuffer.ByValue,`includeDerived`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_finish_virtual_dyno_pull(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_get_history(`ptr`: Pointer,`pid`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_guided_checks(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_last_virtual_dyno_pull(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_poll_once(`ptr`: Pointer,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -821,6 +853,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_read_readiness(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_reset_performance(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_obd_ffi_fn_method_obdenginehandle_scan_dtcs(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_search(`ptr`: Pointer,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -829,8 +863,14 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_subscribe_pid(`ptr`: Pointer,`pid`: Byte,`priority`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_tuner_profiles(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_unsubscribe_pid(`ptr`: Pointer,`pid`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_update_performance(`ptr`: Pointer,`timestampMs`: Long,`speedKmh`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_update_virtual_dyno(`ptr`: Pointer,`timestampMs`: Long,`speedKmh`: Double,`rpm`: Double,`throttlePct`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_init_callback_vtable_ffitransport(`vtable`: UniffiVTableCallbackInterfaceFfiTransport,
     ): Unit
     fun ffi_obd_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -945,7 +985,13 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_obd_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_apply_tuner_profile(
+    ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_best_performance_runs(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_clear_dtcs(
+    ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_configure_virtual_dyno(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_connect_external(
     ): Short
@@ -957,9 +1003,15 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_discover_supported_pids(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_export_tuner_csv(
+    ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_finish_virtual_dyno_pull(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_get_history(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_guided_checks(
+    ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_last_virtual_dyno_pull(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_poll_once(
     ): Short
@@ -969,6 +1021,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_read_readiness(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_reset_performance(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_scan_dtcs(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_search(
@@ -977,7 +1031,13 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_subscribe_pid(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_tuner_profiles(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_unsubscribe_pid(
+    ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_update_performance(
+    ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_update_virtual_dyno(
     ): Short
     fun uniffi_obd_ffi_checksum_constructor_obdenginehandle_new(
     ): Short
@@ -1000,7 +1060,16 @@ private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
 
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: UniffiLib) {
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_apply_tuner_profile() != 35078.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_best_performance_runs() != 59473.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_clear_dtcs() != 59312.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_configure_virtual_dyno() != 6387.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_connect_external() != 27923.toShort()) {
@@ -1018,10 +1087,19 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_discover_supported_pids() != 6010.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_export_tuner_csv() != 41977.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_finish_virtual_dyno_pull() != 51543.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_get_history() != 51138.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_guided_checks() != 13547.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_last_virtual_dyno_pull() != 20415.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_poll_once() != 32073.toShort()) {
@@ -1036,6 +1114,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_read_readiness() != 36638.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_reset_performance() != 59313.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_scan_dtcs() != 50732.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1048,7 +1129,16 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_subscribe_pid() != 6481.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_tuner_profiles() != 60477.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_unsubscribe_pid() != 10046.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_update_performance() != 21716.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_update_virtual_dyno() != 40737.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_constructor_obdenginehandle_new() != 6038.toShort()) {
@@ -1485,7 +1575,13 @@ private class JavaLangRefCleanable(
  */
 public interface ObdEngineHandleInterface {
     
+    fun `applyTunerProfile`(`profile`: FfiTunerProfileId): FfiTunerLogProfile
+    
+    fun `bestPerformanceRuns`(): List<FfiAccelRunResult>
+    
     fun `clearDtcs`()
+    
+    fun `configureVirtualDyno`(`dynamics`: FfiVehicleDynamics)
     
     fun `connectExternal`(`transport`: FfiTransport): kotlin.String
     
@@ -1497,9 +1593,15 @@ public interface ObdEngineHandleInterface {
     
     fun `discoverSupportedPids`(): kotlin.ByteArray
     
+    fun `exportTunerCsv`(`pids`: kotlin.ByteArray, `includeDerived`: kotlin.Boolean): kotlin.String
+    
+    fun `finishVirtualDynoPull`(): FfiDynoPullSummary?
+    
     fun `getHistory`(`pid`: kotlin.UByte): List<FfiSample>
     
     fun `guidedChecks`(): List<FfiGuidedCheck>
+    
+    fun `lastVirtualDynoPull`(): FfiDynoPullSummary?
     
     fun `pollOnce`(`nowMs`: kotlin.ULong): List<FfiLiveReading>
     
@@ -1509,6 +1611,8 @@ public interface ObdEngineHandleInterface {
     
     fun `readReadiness`(): FfiReadinessStatus
     
+    fun `resetPerformance`()
+    
     fun `scanDtcs`(): List<FfiDtcReport>
     
     fun `search`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiSearchHit>
@@ -1517,7 +1621,13 @@ public interface ObdEngineHandleInterface {
     
     fun `subscribePid`(`pid`: kotlin.UByte, `priority`: FfiPollPriority)
     
+    fun `tunerProfiles`(): List<FfiTunerLogProfile>
+    
     fun `unsubscribePid`(`pid`: kotlin.UByte)
+    
+    fun `updatePerformance`(`timestampMs`: kotlin.ULong, `speedKmh`: kotlin.Double): List<FfiAccelRunResult>
+    
+    fun `updateVirtualDyno`(`timestampMs`: kotlin.ULong, `speedKmh`: kotlin.Double, `rpm`: kotlin.Double, `throttlePct`: kotlin.Double): FfiDynoPullSummary?
     
     companion object
 }
@@ -1613,6 +1723,30 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
         }
     }
 
+    override fun `applyTunerProfile`(`profile`: FfiTunerProfileId): FfiTunerLogProfile {
+            return FfiConverterTypeFfiTunerLogProfile.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_apply_tuner_profile(
+        it, FfiConverterTypeFfiTunerProfileId.lower(`profile`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `bestPerformanceRuns`(): List<FfiAccelRunResult> {
+            return FfiConverterSequenceTypeFfiAccelRunResult.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_best_performance_runs(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
     
     @Throws(FfiException::class)override fun `clearDtcs`()
         = 
@@ -1620,6 +1754,17 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_clear_dtcs(
         it, _status)
+}
+    }
+    
+    
+
+    override fun `configureVirtualDyno`(`dynamics`: FfiVehicleDynamics)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_configure_virtual_dyno(
+        it, FfiConverterTypeFfiVehicleDynamics.lower(`dynamics`),_status)
 }
     }
     
@@ -1688,6 +1833,30 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     }
     
 
+    override fun `exportTunerCsv`(`pids`: kotlin.ByteArray, `includeDerived`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_export_tuner_csv(
+        it, FfiConverterByteArray.lower(`pids`),FfiConverterBoolean.lower(`includeDerived`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `finishVirtualDynoPull`(): FfiDynoPullSummary? {
+            return FfiConverterOptionalTypeFfiDynoPullSummary.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_finish_virtual_dyno_pull(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
     override fun `getHistory`(`pid`: kotlin.UByte): List<FfiSample> {
             return FfiConverterSequenceTypeFfiSample.lift(
     callWithPointer {
@@ -1705,6 +1874,18 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     callWithPointer {
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_guided_checks(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `lastVirtualDynoPull`(): FfiDynoPullSummary? {
+            return FfiConverterOptionalTypeFfiDynoPullSummary.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_last_virtual_dyno_pull(
         it, _status)
 }
     }
@@ -1764,6 +1945,17 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     }
     
 
+    override fun `resetPerformance`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_reset_performance(
+        it, _status)
+}
+    }
+    
+    
+
     
     @Throws(FfiException::class)override fun `scanDtcs`(): List<FfiDtcReport> {
             return FfiConverterSequenceTypeFfiDtcReport.lift(
@@ -1812,6 +2004,18 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     
     
 
+    override fun `tunerProfiles`(): List<FfiTunerLogProfile> {
+            return FfiConverterSequenceTypeFfiTunerLogProfile.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_tuner_profiles(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
     override fun `unsubscribePid`(`pid`: kotlin.UByte)
         = 
     callWithPointer {
@@ -1821,6 +2025,30 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
 }
     }
     
+    
+
+    override fun `updatePerformance`(`timestampMs`: kotlin.ULong, `speedKmh`: kotlin.Double): List<FfiAccelRunResult> {
+            return FfiConverterSequenceTypeFfiAccelRunResult.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_update_performance(
+        it, FfiConverterULong.lower(`timestampMs`),FfiConverterDouble.lower(`speedKmh`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `updateVirtualDyno`(`timestampMs`: kotlin.ULong, `speedKmh`: kotlin.Double, `rpm`: kotlin.Double, `throttlePct`: kotlin.Double): FfiDynoPullSummary? {
+            return FfiConverterOptionalTypeFfiDynoPullSummary.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_update_virtual_dyno(
+        it, FfiConverterULong.lower(`timestampMs`),FfiConverterDouble.lower(`speedKmh`),FfiConverterDouble.lower(`rpm`),FfiConverterDouble.lower(`throttlePct`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -1856,6 +2084,50 @@ public object FfiConverterTypeObdEngineHandle: FfiConverter<ObdEngineHandle, Poi
         // The Rust code always expects pointers written as 8 bytes,
         // and will fail to compile if they don't fit.
         buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
+
+data class FfiAccelRunResult (
+    var `metric`: FfiAccelMetric, 
+    var `elapsedMs`: kotlin.ULong, 
+    var `startSpeedKmh`: kotlin.Double, 
+    var `endSpeedKmh`: kotlin.Double, 
+    var `completedAtMs`: kotlin.ULong
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiAccelRunResult: FfiConverterRustBuffer<FfiAccelRunResult> {
+    override fun read(buf: ByteBuffer): FfiAccelRunResult {
+        return FfiAccelRunResult(
+            FfiConverterTypeFfiAccelMetric.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiAccelRunResult) = (
+            FfiConverterTypeFfiAccelMetric.allocationSize(value.`metric`) +
+            FfiConverterULong.allocationSize(value.`elapsedMs`) +
+            FfiConverterDouble.allocationSize(value.`startSpeedKmh`) +
+            FfiConverterDouble.allocationSize(value.`endSpeedKmh`) +
+            FfiConverterULong.allocationSize(value.`completedAtMs`)
+    )
+
+    override fun write(value: FfiAccelRunResult, buf: ByteBuffer) {
+            FfiConverterTypeFfiAccelMetric.write(value.`metric`, buf)
+            FfiConverterULong.write(value.`elapsedMs`, buf)
+            FfiConverterDouble.write(value.`startSpeedKmh`, buf)
+            FfiConverterDouble.write(value.`endSpeedKmh`, buf)
+            FfiConverterULong.write(value.`completedAtMs`, buf)
     }
 }
 
@@ -1908,6 +2180,110 @@ public object FfiConverterTypeFfiDtcReport: FfiConverterRustBuffer<FfiDtcReport>
             FfiConverterSequenceString.write(value.`likelyCauses`, buf)
             FfiConverterTypeFfiDtcSeverity.write(value.`severity`, buf)
             FfiConverterByteArray.write(value.`relatedPids`, buf)
+    }
+}
+
+
+
+data class FfiDynoPoint (
+    var `timestampMs`: kotlin.ULong, 
+    var `rpm`: kotlin.Double, 
+    var `speedKmh`: kotlin.Double, 
+    var `wheelHp`: kotlin.Double, 
+    var `crankHp`: kotlin.Double, 
+    var `wheelTorqueNm`: kotlin.Double, 
+    var `crankTorqueNm`: kotlin.Double
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiDynoPoint: FfiConverterRustBuffer<FfiDynoPoint> {
+    override fun read(buf: ByteBuffer): FfiDynoPoint {
+        return FfiDynoPoint(
+            FfiConverterULong.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiDynoPoint) = (
+            FfiConverterULong.allocationSize(value.`timestampMs`) +
+            FfiConverterDouble.allocationSize(value.`rpm`) +
+            FfiConverterDouble.allocationSize(value.`speedKmh`) +
+            FfiConverterDouble.allocationSize(value.`wheelHp`) +
+            FfiConverterDouble.allocationSize(value.`crankHp`) +
+            FfiConverterDouble.allocationSize(value.`wheelTorqueNm`) +
+            FfiConverterDouble.allocationSize(value.`crankTorqueNm`)
+    )
+
+    override fun write(value: FfiDynoPoint, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`timestampMs`, buf)
+            FfiConverterDouble.write(value.`rpm`, buf)
+            FfiConverterDouble.write(value.`speedKmh`, buf)
+            FfiConverterDouble.write(value.`wheelHp`, buf)
+            FfiConverterDouble.write(value.`crankHp`, buf)
+            FfiConverterDouble.write(value.`wheelTorqueNm`, buf)
+            FfiConverterDouble.write(value.`crankTorqueNm`, buf)
+    }
+}
+
+
+
+data class FfiDynoPullSummary (
+    var `peakWheelHp`: kotlin.Double, 
+    var `peakWheelHpRpm`: kotlin.Double, 
+    var `peakCrankHp`: kotlin.Double, 
+    var `peakWheelTorqueNm`: kotlin.Double, 
+    var `peakTorqueRpm`: kotlin.Double, 
+    var `peakCrankTorqueNm`: kotlin.Double, 
+    var `points`: List<FfiDynoPoint>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiDynoPullSummary: FfiConverterRustBuffer<FfiDynoPullSummary> {
+    override fun read(buf: ByteBuffer): FfiDynoPullSummary {
+        return FfiDynoPullSummary(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterSequenceTypeFfiDynoPoint.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiDynoPullSummary) = (
+            FfiConverterDouble.allocationSize(value.`peakWheelHp`) +
+            FfiConverterDouble.allocationSize(value.`peakWheelHpRpm`) +
+            FfiConverterDouble.allocationSize(value.`peakCrankHp`) +
+            FfiConverterDouble.allocationSize(value.`peakWheelTorqueNm`) +
+            FfiConverterDouble.allocationSize(value.`peakTorqueRpm`) +
+            FfiConverterDouble.allocationSize(value.`peakCrankTorqueNm`) +
+            FfiConverterSequenceTypeFfiDynoPoint.allocationSize(value.`points`)
+    )
+
+    override fun write(value: FfiDynoPullSummary, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`peakWheelHp`, buf)
+            FfiConverterDouble.write(value.`peakWheelHpRpm`, buf)
+            FfiConverterDouble.write(value.`peakCrankHp`, buf)
+            FfiConverterDouble.write(value.`peakWheelTorqueNm`, buf)
+            FfiConverterDouble.write(value.`peakTorqueRpm`, buf)
+            FfiConverterDouble.write(value.`peakCrankTorqueNm`, buf)
+            FfiConverterSequenceTypeFfiDynoPoint.write(value.`points`, buf)
     }
 }
 
@@ -2265,6 +2641,133 @@ public object FfiConverterTypeFfiSearchHit: FfiConverterRustBuffer<FfiSearchHit>
 
 
 
+data class FfiTunerLogProfile (
+    var `id`: FfiTunerProfileId, 
+    var `name`: kotlin.String, 
+    var `description`: kotlin.String, 
+    var `pidList`: kotlin.ByteArray
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiTunerLogProfile: FfiConverterRustBuffer<FfiTunerLogProfile> {
+    override fun read(buf: ByteBuffer): FfiTunerLogProfile {
+        return FfiTunerLogProfile(
+            FfiConverterTypeFfiTunerProfileId.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiTunerLogProfile) = (
+            FfiConverterTypeFfiTunerProfileId.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`description`) +
+            FfiConverterByteArray.allocationSize(value.`pidList`)
+    )
+
+    override fun write(value: FfiTunerLogProfile, buf: ByteBuffer) {
+            FfiConverterTypeFfiTunerProfileId.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`description`, buf)
+            FfiConverterByteArray.write(value.`pidList`, buf)
+    }
+}
+
+
+
+data class FfiVehicleDynamics (
+    var `curbWeightKg`: kotlin.Double, 
+    var `dragCoefficient`: kotlin.Double, 
+    var `frontalAreaM2`: kotlin.Double, 
+    var `rollingResistance`: kotlin.Double, 
+    var `drivetrainLossPct`: kotlin.Double, 
+    var `airDensityKgM3`: kotlin.Double, 
+    var `wotThrottleThresholdPct`: kotlin.Double
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiVehicleDynamics: FfiConverterRustBuffer<FfiVehicleDynamics> {
+    override fun read(buf: ByteBuffer): FfiVehicleDynamics {
+        return FfiVehicleDynamics(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiVehicleDynamics) = (
+            FfiConverterDouble.allocationSize(value.`curbWeightKg`) +
+            FfiConverterDouble.allocationSize(value.`dragCoefficient`) +
+            FfiConverterDouble.allocationSize(value.`frontalAreaM2`) +
+            FfiConverterDouble.allocationSize(value.`rollingResistance`) +
+            FfiConverterDouble.allocationSize(value.`drivetrainLossPct`) +
+            FfiConverterDouble.allocationSize(value.`airDensityKgM3`) +
+            FfiConverterDouble.allocationSize(value.`wotThrottleThresholdPct`)
+    )
+
+    override fun write(value: FfiVehicleDynamics, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`curbWeightKg`, buf)
+            FfiConverterDouble.write(value.`dragCoefficient`, buf)
+            FfiConverterDouble.write(value.`frontalAreaM2`, buf)
+            FfiConverterDouble.write(value.`rollingResistance`, buf)
+            FfiConverterDouble.write(value.`drivetrainLossPct`, buf)
+            FfiConverterDouble.write(value.`airDensityKgM3`, buf)
+            FfiConverterDouble.write(value.`wotThrottleThresholdPct`, buf)
+    }
+}
+
+
+
+
+enum class FfiAccelMetric {
+    
+    ZERO_TO60_KMH,
+    ZERO_TO100_KMH,
+    HUNDRED_TO200_KMH,
+    ZERO_TO60_MPH,
+    SIXTY_TO130_MPH,
+    EIGHTH_MILE,
+    QUARTER_MILE;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiAccelMetric: FfiConverterRustBuffer<FfiAccelMetric> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiAccelMetric.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiAccelMetric) = 4UL
+
+    override fun write(value: FfiAccelMetric, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 enum class FfiDtcSeverity {
     
@@ -2489,7 +2992,9 @@ enum class FfiSimScenario {
     OVERHEATING,
     CYLINDER1_MISFIRE,
     WEAK_ALTERNATOR,
-    LEAN_FUEL_TRIM;
+    LEAN_FUEL_TRIM,
+    WOT_PULL,
+    STAGE1_BOOST;
     companion object
 }
 
@@ -2507,6 +3012,37 @@ public object FfiConverterTypeFfiSimScenario: FfiConverterRustBuffer<FfiSimScena
     override fun allocationSize(value: FfiSimScenario) = 4UL
 
     override fun write(value: FfiSimScenario, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class FfiTunerProfileId {
+    
+    TURBO_STAGE_PULL,
+    NA_TIMING_FUEL,
+    KNOCK_FUEL_TRIM_HEALTH;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiTunerProfileId: FfiConverterRustBuffer<FfiTunerProfileId> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiTunerProfileId.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiTunerProfileId) = 4UL
+
+    override fun write(value: FfiTunerProfileId, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -2643,6 +3179,38 @@ public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeFfiDynoPullSummary: FfiConverterRustBuffer<FfiDynoPullSummary?> {
+    override fun read(buf: ByteBuffer): FfiDynoPullSummary? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiDynoPullSummary.read(buf)
+    }
+
+    override fun allocationSize(value: FfiDynoPullSummary?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiDynoPullSummary.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiDynoPullSummary?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiDynoPullSummary.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeFfiFreezeFrame: FfiConverterRustBuffer<FfiFreezeFrame?> {
     override fun read(buf: ByteBuffer): FfiFreezeFrame? {
         if (buf.get().toInt() == 0) {
@@ -2703,6 +3271,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeFfiAccelRunResult: FfiConverterRustBuffer<List<FfiAccelRunResult>> {
+    override fun read(buf: ByteBuffer): List<FfiAccelRunResult> {
+        val len = buf.getInt()
+        return List<FfiAccelRunResult>(len) {
+            FfiConverterTypeFfiAccelRunResult.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiAccelRunResult>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiAccelRunResult.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiAccelRunResult>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiAccelRunResult.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiDtcReport: FfiConverterRustBuffer<List<FfiDtcReport>> {
     override fun read(buf: ByteBuffer): List<FfiDtcReport> {
         val len = buf.getInt()
@@ -2721,6 +3317,34 @@ public object FfiConverterSequenceTypeFfiDtcReport: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiDtcReport.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiDynoPoint: FfiConverterRustBuffer<List<FfiDynoPoint>> {
+    override fun read(buf: ByteBuffer): List<FfiDynoPoint> {
+        val len = buf.getInt()
+        return List<FfiDynoPoint>(len) {
+            FfiConverterTypeFfiDynoPoint.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiDynoPoint>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiDynoPoint.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiDynoPoint>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiDynoPoint.write(it, buf)
         }
     }
 }
@@ -2889,6 +3513,34 @@ public object FfiConverterSequenceTypeFfiSearchHit: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiSearchHit.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiTunerLogProfile: FfiConverterRustBuffer<List<FfiTunerLogProfile>> {
+    override fun read(buf: ByteBuffer): List<FfiTunerLogProfile> {
+        val len = buf.getInt()
+        return List<FfiTunerLogProfile>(len) {
+            FfiConverterTypeFfiTunerLogProfile.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiTunerLogProfile>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiTunerLogProfile.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiTunerLogProfile>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiTunerLogProfile.write(it, buf)
         }
     }
 }
