@@ -10,7 +10,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Enable `uniffi` crate in `core/obd-ffi/Cargo.toml` and generate Kotlin bindings automatically during build
 - [x] Generate Gradle wrapper (`gradlew` / `gradlew.bat`) in `android/`
 - [x] Add GitHub Actions CI workflow: `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`, and Android debug build
-- [ ] Add `cargo-deny` / license audit config for clean MIT/Apache-2.0 dependency hygiene
+- [x] Add `cargo-deny` / license audit config for clean MIT/Apache-2.0 dependency hygiene (`deny.toml`)
 
 ## Phase 1: Rust OBD-II Protocol & ELM327/STN Core
 - [x] Hex parser and response normalizer (strips whitespace, prompts, `SEARCHING...`, basic CAN headers)
@@ -68,8 +68,8 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Screen scaffolds for Home Health Card, Smart Finder, Live Dashboard, Diagnose, and Sessions
 - [x] Wire `ObdCoreBridge` to live UniFFI bindings from `core/obd-ffi`
 - [x] Add real Compose `Canvas` live line charts / sparklines backed by `TelemetryRingBuffer`
-- [ ] Add circular/linear high-contrast gauges with customizable alert thresholds
-- [ ] Complete windshield HUD Mirror mode (horizontal flip, landscape lock, keep-screen-on, brightness boost)
+- [x] Add circular/linear high-contrast gauges with customizable alert thresholds
+- [x] Complete windshield HUD Mirror mode (horizontal flip, landscape lock, keep-screen-on, brightness boost)
 - [x] Complete guided check interactive step-by-step runner with live pass/warn/fail thresholds
 - [x] Complete DTC Freeze Frame detail sheet and side-by-side live sensor viewer
 - [x] Complete Safe Clear Codes confirmation flow (warns about readiness monitors & clearing evidence before inspection)
