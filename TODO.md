@@ -80,8 +80,8 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Persist sessions, snapshots, and DTC history locally (zero-dependency SQLite `SessionDatabase` on Android)
 - [x] Export recorded trips to CSV & JSON via Android Storage Access Framework (active and saved SQLite sessions)
 - [x] Shareable Vehicle Health Report summary (plain-text share sheet; PDF export still planned)
-- [ ] Optional Home Assistant / MQTT / webhook telemetry publisher (replacing AndrOBD's APK plugin IPC with lightweight config)
-- [ ] Optional GPS speed/altitude/route correlation with explicit opt-in permission
+- [x] Optional Home Assistant / MQTT / webhook telemetry publisher (`TelemetryWebhookPublisher` JSON POST with optional Bearer token)
+- [x] Optional GPS speed/altitude/route correlation with explicit opt-in permission (`GpsTelemetryTracker`)
 
 ## Phase 7: Performance Benchmarks, Field Testing & Release Hardening
 - [ ] Add Criterion benchmarks in Rust for frame parsing, batch decoding, ring buffer throughput, and `SmartFinder` latency (< 1 ms target)
