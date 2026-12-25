@@ -37,7 +37,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [ ] Add manufacturer-specific DTC overlays (optional packs loaded per VIN WMI)
 - [x] Expand symptom-to-sensor/DTC graph to 30+ common real-world symptoms (32 symptoms)
 - [x] Expand guided checks (Quick Health, Battery & Charging, Cooling & Overheating, Used Car Pre-Purchase, Fuel Trim & Vacuum Leak, Catalyst & O2 Efficiency, Emissions & Smog Readiness, Turbo Boost & Airflow)
-- [ ] Add recent searches, pinned shortcuts, and contextual suggestions based on active DTCs
+- [x] Add recent searches, pinned shortcuts, and contextual suggestions based on active DTCs
 - [ ] Add localization pipeline (English, French, Spanish, German) for plain-language explanations
 
 ## Phase 3: Adaptive Polling Engine, Ring Buffers & Virtual ECU Simulator
@@ -74,7 +74,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Complete DTC Freeze Frame detail sheet and side-by-side live sensor viewer
 - [x] Complete Safe Clear Codes confirmation flow (warns about readiness monitors & clearing evidence before inspection)
 - [x] Add Vehicle Garage editor (auto-filled from VIN, custom nickname, last-used adapter; fuel type/odometer/unit overrides still planned)
-- [ ] Add tablet / Android Auto / landscape split-pane responsive layouts
+- [x] Add tablet / Android Auto / landscape split-pane responsive layouts (`NavigationRail` + 2-column Live grid)
 
 ## Phase 6: Logging, Telemetry Export & Extensions
 - [x] Persist sessions, snapshots, and DTC history locally (zero-dependency SQLite `SessionDatabase` on Android)
