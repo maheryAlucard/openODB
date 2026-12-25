@@ -43,6 +43,7 @@ fun HomeScreen(
     onOpenFinder: () -> Unit,
     onOpenLive: () -> Unit,
     onOpenDiagnose: () -> Unit,
+    onOpenGuidedCheck: (String) -> Unit,
 ) {
     val status by bridge.connectionStatus.collectAsState()
     val vin by bridge.vin.collectAsState()
@@ -252,7 +253,7 @@ fun HomeScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenDiagnose),
+                    .clickable { onOpenGuidedCheck(check.id) },
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(check.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

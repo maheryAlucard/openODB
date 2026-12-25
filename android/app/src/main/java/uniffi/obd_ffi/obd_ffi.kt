@@ -744,6 +744,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -784,6 +786,8 @@ internal interface UniffiLib : Library {
     fun uniffi_obd_ffi_fn_method_obdenginehandle_guided_checks(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_poll_once(`ptr`: Pointer,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_read_freeze_frame(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_read_readiness(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -925,6 +929,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_poll_once(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_read_freeze_frame(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_read_readiness(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_scan_dtcs(
@@ -978,6 +984,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_poll_once() != 32073.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_read_freeze_frame() != 46755.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_read_readiness() != 36638.toShort()) {
@@ -1422,6 +1431,8 @@ public interface ObdEngineHandleInterface {
     
     fun `pollOnce`(`nowMs`: kotlin.ULong): List<FfiLiveReading>
     
+    fun `readFreezeFrame`(): FfiFreezeFrame?
+    
     fun `readReadiness`(): FfiReadinessStatus
     
     fun `scanDtcs`(): List<FfiDtcReport>
@@ -1628,6 +1639,19 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     
 
     
+    @Throws(FfiException::class)override fun `readFreezeFrame`(): FfiFreezeFrame? {
+            return FfiConverterOptionalTypeFfiFreezeFrame.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_read_freeze_frame(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(FfiException::class)override fun `readReadiness`(): FfiReadinessStatus {
             return FfiConverterTypeFfiReadinessStatus.lift(
     callWithPointer {
@@ -1784,6 +1808,46 @@ public object FfiConverterTypeFfiDtcReport: FfiConverterRustBuffer<FfiDtcReport>
             FfiConverterSequenceString.write(value.`likelyCauses`, buf)
             FfiConverterTypeFfiDtcSeverity.write(value.`severity`, buf)
             FfiConverterByteArray.write(value.`relatedPids`, buf)
+    }
+}
+
+
+
+data class FfiFreezeFrame (
+    var `dtcCode`: kotlin.String, 
+    var `coolantTempC`: kotlin.Double?, 
+    var `rpm`: kotlin.Double?, 
+    var `speedKmh`: kotlin.Double?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiFreezeFrame: FfiConverterRustBuffer<FfiFreezeFrame> {
+    override fun read(buf: ByteBuffer): FfiFreezeFrame {
+        return FfiFreezeFrame(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiFreezeFrame) = (
+            FfiConverterString.allocationSize(value.`dtcCode`) +
+            FfiConverterOptionalDouble.allocationSize(value.`coolantTempC`) +
+            FfiConverterOptionalDouble.allocationSize(value.`rpm`) +
+            FfiConverterOptionalDouble.allocationSize(value.`speedKmh`)
+    )
+
+    override fun write(value: FfiFreezeFrame, buf: ByteBuffer) {
+            FfiConverterString.write(value.`dtcCode`, buf)
+            FfiConverterOptionalDouble.write(value.`coolantTempC`, buf)
+            FfiConverterOptionalDouble.write(value.`rpm`, buf)
+            FfiConverterOptionalDouble.write(value.`speedKmh`, buf)
     }
 }
 
@@ -2292,6 +2356,70 @@ public object FfiConverterTypeFfiSimScenario: FfiConverterRustBuffer<FfiSimScena
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?> {
+    override fun read(buf: ByteBuffer): kotlin.Double? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterDouble.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Double?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterDouble.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Double?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterDouble.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiFreezeFrame: FfiConverterRustBuffer<FfiFreezeFrame?> {
+    override fun read(buf: ByteBuffer): FfiFreezeFrame? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiFreezeFrame.read(buf)
+    }
+
+    override fun allocationSize(value: FfiFreezeFrame?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiFreezeFrame.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiFreezeFrame?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiFreezeFrame.write(value, buf)
+        }
+    }
+}
 
 
 

@@ -14,10 +14,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
+import java.util.Locale
 
 @Composable
 fun DiagnoseScreen(
@@ -40,6 +43,7 @@ fun DiagnoseScreen(
     onOpenLive: () -> Unit,
 ) {
     val dtcs by bridge.dtcs.collectAsState()
+    val freezeFrame by bridge.freezeFrame.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
 
     if (confirmClear) {
@@ -96,6 +100,64 @@ fun DiagnoseScreen(
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (freezeFrame != null) {
+                item(key = "freeze_frame") {
+                    val ff = freezeFrame!!
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Freeze Frame Snapshot · ${ff.dtcCode}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Engine state captured when the fault first triggered:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("RPM: ${ff.rpm?.let { String.format(Locale.US, "%.0f", it) } ?: "—"}")
+                                Text("Coolant: ${ff.coolantTempC?.let { String.format(Locale.US, "%.0f°C", it) } ?: "—"}")
+                                Text("Speed: ${ff.speedKmh?.let { String.format(Locale.US, "%.0f km/h", it) } ?: "—"}")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (dtcs.isEmpty()) {
+                item(key = "empty_dtcs") {
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "No fault codes detected — all clear!",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                            Text(
+                                text = "Connect to the Virtual ECU on Home or switch scenarios to inspect sample codes.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+
             items(dtcs, key = { "${it.group}-${it.code}" }) { dtc ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(

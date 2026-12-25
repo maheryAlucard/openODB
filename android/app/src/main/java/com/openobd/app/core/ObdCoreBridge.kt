@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
 import com.openobd.app.model.DtcUi
+import com.openobd.app.model.FreezeFrameUi
 import com.openobd.app.model.GuidedCheckUi
 import com.openobd.app.model.LiveSensorUi
 import com.openobd.app.model.ReadinessUi
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 import uniffi.obd_ffi.FfiDtcReport
 import uniffi.obd_ffi.FfiDtcSeverity
 import uniffi.obd_ffi.FfiDtcStatus
+import uniffi.obd_ffi.FfiFreezeFrame
 import uniffi.obd_ffi.FfiPollPriority
 import uniffi.obd_ffi.FfiReadinessStatus
 import uniffi.obd_ffi.FfiSearchKind
@@ -51,6 +53,9 @@ class ObdCoreBridge {
     private val _dtcs = MutableStateFlow<List<DtcUi>>(emptyList())
     val dtcs: StateFlow<List<DtcUi>> = _dtcs.asStateFlow()
 
+    private val _freezeFrame = MutableStateFlow<FreezeFrameUi?>(null)
+    val freezeFrame: StateFlow<FreezeFrameUi?> = _freezeFrame.asStateFlow()
+
     private val _readiness = MutableStateFlow<ReadinessUi?>(null)
     val readiness: StateFlow<ReadinessUi?> = _readiness.asStateFlow()
 
@@ -65,9 +70,12 @@ class ObdCoreBridge {
             id = c.id,
             title = c.title,
             summary = c.summary,
+            steps = c.steps,
             relatedPids = c.pidsToMonitor.map { it.toInt() and 0xFF },
         )
     }
+
+    fun findGuidedCheck(id: String): GuidedCheckUi? = guidedChecks.find { it.id == id }
 
     val savedVehicles: List<VehicleProfileUi> = listOf(
         VehicleProfileUi(
@@ -122,6 +130,7 @@ class ObdCoreBridge {
                 }
 
                 _dtcs.value = engine.scanDtcs().map { it.toUi() }
+                _freezeFrame.value = engine.readFreezeFrame()?.toUi()
                 _connectionStatus.value = ConnectionStatus.CONNECTED_SIMULATOR
                 startPollingLoop()
             }.onFailure {
@@ -171,6 +180,7 @@ class ObdCoreBridge {
         scope.launch {
             engine.disconnect()
             _readiness.value = null
+            _freezeFrame.value = null
             _supportedPidCount.value = 0
             _connectionStatus.value = ConnectionStatus.DISCONNECTED
         }
@@ -182,6 +192,7 @@ class ObdCoreBridge {
                 engine.clearDtcs()
                 _dtcs.value = engine.scanDtcs().map { it.toUi() }
                 _readiness.value = engine.readReadiness().toUi()
+                _freezeFrame.value = engine.readFreezeFrame()?.toUi()
             }
         }
     }
@@ -224,6 +235,13 @@ class ObdCoreBridge {
         dtcCount = dtcCount.toInt() and 0xFF,
         readyCount = readyCount.toInt() and 0xFF,
         supportedCount = supportedCount.toInt() and 0xFF,
+    )
+
+    private fun FfiFreezeFrame.toUi(): FreezeFrameUi = FreezeFrameUi(
+        dtcCode = dtcCode,
+        coolantTempC = coolantTempC,
+        rpm = rpm,
+        speedKmh = speedKmh,
     )
 
     private fun FfiDtcReport.toUi(): DtcUi = DtcUi(

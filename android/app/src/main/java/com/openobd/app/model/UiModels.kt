@@ -55,7 +55,15 @@ data class GuidedCheckUi(
     val id: String,
     val title: String,
     val summary: String,
+    val steps: List<String>,
     val relatedPids: List<Int>,
+)
+
+data class FreezeFrameUi(
+    val dtcCode: String,
+    val coolantTempC: Double?,
+    val rpm: Double?,
+    val speedKmh: Double?,
 )
 
 data class VehicleProfileUi(

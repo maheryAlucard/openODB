@@ -39,6 +39,7 @@ fun SmartFinderScreen(
     onClose: () -> Unit,
     onSelectSensor: () -> Unit,
     onSelectFault: () -> Unit,
+    onSelectCheck: (String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(SearchCategory.ALL) }
@@ -86,8 +87,11 @@ fun SmartFinderScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                if (hit.category == SearchCategory.FAULT) onSelectFault()
-                                else onSelectSensor()
+                                when (hit.category) {
+                                    SearchCategory.FAULT -> onSelectFault()
+                                    SearchCategory.CHECK -> onSelectCheck(hit.id)
+                                    else -> onSelectSensor()
+                                }
                             },
                     ) {
                         Column(

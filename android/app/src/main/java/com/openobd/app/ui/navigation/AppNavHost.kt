@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.ui.diagnose.DiagnoseScreen
 import com.openobd.app.ui.finder.SmartFinderScreen
+import com.openobd.app.ui.guided.GuidedCheckScreen
 import com.openobd.app.ui.home.HomeScreen
 import com.openobd.app.ui.live.LiveDashboardScreen
 import com.openobd.app.ui.sessions.SessionsScreen
@@ -36,6 +37,7 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 fun AppNavHost(bridge: ObdCoreBridge) {
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSmartFinder by remember { mutableStateOf(false) }
+    var activeGuidedCheckId by remember { mutableStateOf<String?>(null) }
 
     if (showSmartFinder) {
         SmartFinderScreen(
@@ -43,10 +45,34 @@ fun AppNavHost(bridge: ObdCoreBridge) {
             onClose = { showSmartFinder = false },
             onSelectSensor = {
                 showSmartFinder = false
+                activeGuidedCheckId = null
                 currentTab = AppTab.LIVE
             },
             onSelectFault = {
                 showSmartFinder = false
+                activeGuidedCheckId = null
+                currentTab = AppTab.DIAGNOSE
+            },
+            onSelectCheck = { checkId ->
+                showSmartFinder = false
+                activeGuidedCheckId = checkId
+            },
+        )
+        return
+    }
+
+    val guidedCheck = activeGuidedCheckId?.let { bridge.findGuidedCheck(it) }
+    if (guidedCheck != null) {
+        GuidedCheckScreen(
+            check = guidedCheck,
+            bridge = bridge,
+            onBack = { activeGuidedCheckId = null },
+            onOpenLive = {
+                activeGuidedCheckId = null
+                currentTab = AppTab.LIVE
+            },
+            onOpenDiagnose = {
+                activeGuidedCheckId = null
                 currentTab = AppTab.DIAGNOSE
             },
         )
@@ -75,6 +101,7 @@ fun AppNavHost(bridge: ObdCoreBridge) {
                 onOpenFinder = { showSmartFinder = true },
                 onOpenLive = { currentTab = AppTab.LIVE },
                 onOpenDiagnose = { currentTab = AppTab.DIAGNOSE },
+                onOpenGuidedCheck = { checkId -> activeGuidedCheckId = checkId },
             )
             AppTab.LIVE -> LiveDashboardScreen(
                 bridge = bridge,
