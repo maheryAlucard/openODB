@@ -3,6 +3,7 @@
 
 pub mod export;
 pub mod flash_safety;
+pub mod flasher;
 pub mod performance;
 pub mod reconnect;
 pub mod replay;
@@ -15,6 +16,11 @@ pub use export::{export_tuner_csv, tuner_csv_header_for_pid};
 pub use flash_safety::{
     evaluate_flash_preflight, FlashPreflightInput, FlashPreflightReport, PreflightCheckItem,
     MAX_FLASH_LATENCY_MS, MAX_FLASH_RPM, MAX_FLASH_SPEED_KMH, MIN_FLASH_VOLTAGE_V,
+};
+pub use flasher::{
+    crc32_ieee, DemoOpenEcuProfile, EcuTargetProfile, FlashAuditEntry, FlashError, FlashOutcome,
+    FlashRegion, FlashStage, FlashTransferEngine, StockRomBackup, DEMO_ERASE_ROUTINE_ID,
+    DEMO_FLASH_SIZE_BYTES, DEMO_FLASH_START_ADDR,
 };
 pub use performance::{
     all_tuner_profiles, apply_tuner_profile, tuner_profile, AccelMetric, AccelRunResult, DynoPoint,

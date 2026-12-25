@@ -119,7 +119,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] **Step 10.1 — Hardware Qualification & Pre-Flash Safety Interlocks**:
   - Add adapter qualification in `obd-elm327` / Android transports: block flashing on cheap/clone ELM327 BT dongles; require verified wired/high-buffer hardware (OBDLink EX / STN21xx / USB J2534 / DoIP-ENET)
   - Add `FlashPreflightCheck` interlocks enforcing battery voltage >= 12.5 V, RPM == 0, speed == 0, link stability test, and explicit user acknowledgment
-- [ ] **Step 10.2 — UDS Flash Transfer State Machine & Backup Engine (`obd-protocol` + `obd-engine`)**:
+- [x] **Step 10.2 — UDS Flash Transfer State Machine & Backup Engine (`obd-protocol` + `obd-engine`)**:
   - Implement `0x34` RequestDownload, `0x35` RequestUpload (mandatory full stock ROM backup), `0x36` TransferData (block sequence & retry), and `0x37` RequestTransferExit
   - Define pluggable `EcuTargetProfile` trait (memory map, sector erase routines, checksum verification/correction, seed-key plugin interface)
 - [ ] **Step 10.3 — First Supported Open-Source ECU Target & Flash UI (Opt-In)**:

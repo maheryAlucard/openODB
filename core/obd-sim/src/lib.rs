@@ -2,8 +2,18 @@
 
 use std::collections::HashMap;
 
-use obd_engine::{Transport, TransportError};
+use obd_engine::{
+    DemoOpenEcuProfile, EcuTargetProfile, Transport, TransportError, DEMO_ERASE_ROUTINE_ID,
+    DEMO_FLASH_SIZE_BYTES, DEMO_FLASH_START_ADDR,
+};
 use obd_protocol::{parse_hex_bytes, uds_did, uds_sid};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UdsTransferState {
+    Idle,
+    Downloading { offset: usize, remaining: usize },
+    Uploading { offset: usize, remaining: usize },
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimScenario {
@@ -37,6 +47,8 @@ pub struct VirtualEcuTransport {
     uds_security_unlocked: bool,
     uds_pending_seed: Option<[u8; 4]>,
     uds_dids: HashMap<u16, Vec<u8>>,
+    uds_flash_mem: Vec<u8>,
+    uds_transfer: UdsTransferState,
 }
 
 impl Default for VirtualEcuTransport {
@@ -63,6 +75,11 @@ impl VirtualEcuTransport {
         uds_dids.insert(uds_did::FLASH_COUNTER, vec![0x00, 0x01]);
         uds_dids.insert(0x0100, vec![0x01]);
 
+        let mut uds_flash_mem: Vec<u8> = (0..DEMO_FLASH_SIZE_BYTES)
+            .map(|i| (i & 0xFF) as u8)
+            .collect();
+        DemoOpenEcuProfile.fix_checksum(&mut uds_flash_mem);
+
         let mut ecu = Self {
             tick: 0,
             vin,
@@ -78,6 +95,8 @@ impl VirtualEcuTransport {
             uds_security_unlocked: false,
             uds_pending_seed: None,
             uds_dids,
+            uds_flash_mem,
+            uds_transfer: UdsTransferState::Idle,
         };
         ecu.set_scenario(scenario);
         ecu
@@ -602,9 +621,97 @@ impl VirtualEcuTransport {
                 let rid = u16::from_be_bytes([req[2], req[3]]);
                 if matches!(rid, 0x0201..=0x0203) {
                     Self::fmt_hex_resp(&[0x71, ctrl, req[2], req[3], 0x00])
+                } else if rid == DEMO_ERASE_ROUTINE_ID {
+                    if !self.uds_security_unlocked {
+                        return nrc(sid, 0x33);
+                    }
+                    self.uds_flash_mem.fill(0xFF);
+                    let counter = self
+                        .uds_dids
+                        .get(&uds_did::FLASH_COUNTER)
+                        .and_then(|b| {
+                            if b.len() >= 2 {
+                                Some(u16::from_be_bytes([b[0], b[1]]))
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(0)
+                        .saturating_add(1);
+                    self.uds_dids
+                        .insert(uds_did::FLASH_COUNTER, counter.to_be_bytes().to_vec());
+                    Self::fmt_hex_resp(&[0x71, ctrl, req[2], req[3], 0x00])
                 } else {
                     nrc(sid, 0x31)
                 }
+            }
+            uds_sid::REQUEST_DOWNLOAD | uds_sid::REQUEST_UPLOAD => {
+                if !self.uds_security_unlocked {
+                    return nrc(sid, 0x33);
+                }
+                if req.len() < 11 || req[2] != 0x44 {
+                    return nrc(sid, 0x13);
+                }
+                let addr = u32::from_be_bytes([req[3], req[4], req[5], req[6]]);
+                let size = u32::from_be_bytes([req[7], req[8], req[9], req[10]]);
+                if addr != DEMO_FLASH_START_ADDR || size != DEMO_FLASH_SIZE_BYTES {
+                    return nrc(sid, 0x31);
+                }
+                if sid == uds_sid::REQUEST_DOWNLOAD {
+                    self.uds_transfer = UdsTransferState::Downloading {
+                        offset: 0,
+                        remaining: size as usize,
+                    };
+                    // Max block length 130 bytes (2 header + 128 payload).
+                    Self::fmt_hex_resp(&[0x74, 0x20, 0x00, 0x82])
+                } else {
+                    self.uds_transfer = UdsTransferState::Uploading {
+                        offset: 0,
+                        remaining: size as usize,
+                    };
+                    Self::fmt_hex_resp(&[0x75, 0x20, 0x00, 0x82])
+                }
+            }
+            uds_sid::TRANSFER_DATA => {
+                if req.len() < 2 {
+                    return nrc(sid, 0x13);
+                }
+                let seq = req[1];
+                match self.uds_transfer {
+                    UdsTransferState::Downloading { offset, remaining } => {
+                        let data = &req[2..];
+                        if data.len() > remaining {
+                            return nrc(sid, 0x31);
+                        }
+                        self.uds_flash_mem[offset..offset + data.len()].copy_from_slice(data);
+                        self.uds_transfer = UdsTransferState::Downloading {
+                            offset: offset + data.len(),
+                            remaining: remaining - data.len(),
+                        };
+                        Self::fmt_hex_resp(&[0x76, seq])
+                    }
+                    UdsTransferState::Uploading { offset, remaining } => {
+                        let chunk_len = remaining.min(128);
+                        if chunk_len == 0 {
+                            return nrc(sid, 0x24);
+                        }
+                        let mut resp = vec![0x76, seq];
+                        resp.extend_from_slice(&self.uds_flash_mem[offset..offset + chunk_len]);
+                        self.uds_transfer = UdsTransferState::Uploading {
+                            offset: offset + chunk_len,
+                            remaining: remaining - chunk_len,
+                        };
+                        Self::fmt_hex_resp(&resp)
+                    }
+                    UdsTransferState::Idle => nrc(sid, 0x24),
+                }
+            }
+            uds_sid::REQUEST_TRANSFER_EXIT => {
+                if self.uds_transfer == UdsTransferState::Idle {
+                    return nrc(sid, 0x24);
+                }
+                self.uds_transfer = UdsTransferState::Idle;
+                Self::fmt_hex_resp(&[0x77, 0x00])
             }
             uds_sid::READ_DTC_INFORMATION => {
                 if req.len() < 3 || req[1] != 0x02 {
@@ -685,6 +792,10 @@ impl Transport for VirtualEcuTransport {
                                 | uds_sid::SECURITY_ACCESS
                                 | uds_sid::WRITE_DATA_BY_IDENTIFIER
                                 | uds_sid::ROUTINE_CONTROL
+                                | uds_sid::REQUEST_DOWNLOAD
+                                | uds_sid::REQUEST_UPLOAD
+                                | uds_sid::TRANSFER_DATA
+                                | uds_sid::REQUEST_TRANSFER_EXIT
                                 | uds_sid::TESTER_PRESENT
                         ) {
                             return Ok(self.handle_uds(&req));
@@ -945,5 +1056,108 @@ mod tests {
                 nrc: UdsNrc::SecurityAccessDenied,
             })
         );
+    }
+
+    #[test]
+    fn flash_transfer_engine_backs_up_verifies_and_flashes_calibration() {
+        use obd_engine::{
+            evaluate_flash_preflight, FlashError, FlashPreflightInput, FlashTransferEngine,
+        };
+        use obd_protocol::{decode_read_did_response, encode_read_did, format_frame_hex};
+
+        let mut ecu = VirtualEcuTransport::with_scenario(SimScenario::HealthyCruise);
+        let profile = DemoOpenEcuProfile;
+        let ok_preflight = evaluate_flash_preflight(&FlashPreflightInput {
+            adapter_qualified: true,
+            adapter_reason: "Simulator qualified".to_string(),
+            battery_voltage_v: 13.4,
+            engine_rpm: 0.0,
+            vehicle_speed_kmh: 0.0,
+            link_latency_ms: 8,
+            link_error_count: 0,
+            user_acknowledged: true,
+        });
+        let blocked_preflight = evaluate_flash_preflight(&FlashPreflightInput {
+            adapter_qualified: false,
+            adapter_reason: "Clone adapter".to_string(),
+            battery_voltage_v: 13.4,
+            engine_rpm: 0.0,
+            vehicle_speed_kmh: 0.0,
+            link_latency_ms: 8,
+            link_error_count: 0,
+            user_acknowledged: true,
+        });
+
+        let mut stage1_image = vec![0x55u8; DEMO_FLASH_SIZE_BYTES as usize];
+        // Bad checksum rejected before touching ECU.
+        let dummy_backup = FlashTransferEngine::backup_stock_rom(&mut ecu, &profile, &ok_preflight)
+            .expect("stock backup should succeed");
+        assert_eq!(dummy_backup.data.len(), DEMO_FLASH_SIZE_BYTES as usize);
+        assert!(profile.verify_checksum(&dummy_backup.data));
+
+        // Blocked preflight fails immediately.
+        assert!(matches!(
+            FlashTransferEngine::flash_calibration(
+                &mut ecu,
+                &profile,
+                &blocked_preflight,
+                Some(&dummy_backup),
+                &stage1_image
+            ),
+            Err(FlashError::PreflightBlocked(_))
+        ));
+
+        // Missing backup fails immediately.
+        profile.fix_checksum(&mut stage1_image);
+        assert_eq!(
+            FlashTransferEngine::flash_calibration(
+                &mut ecu,
+                &profile,
+                &ok_preflight,
+                None,
+                &stage1_image
+            ),
+            Err(FlashError::BackupRequired)
+        );
+
+        // Corrupt checksum fails immediately.
+        let mut bad_image = stage1_image.clone();
+        bad_image[4] ^= 0xFF;
+        assert_eq!(
+            FlashTransferEngine::flash_calibration(
+                &mut ecu,
+                &profile,
+                &ok_preflight,
+                Some(&dummy_backup),
+                &bad_image
+            ),
+            Err(FlashError::InvalidChecksum)
+        );
+
+        // Valid flash writes all 512 bytes across 4 blocks (128 bytes each) and resets ECU.
+        let outcome = FlashTransferEngine::flash_calibration(
+            &mut ecu,
+            &profile,
+            &ok_preflight,
+            Some(&dummy_backup),
+            &stage1_image,
+        )
+        .expect("calibration flash should succeed");
+        assert_eq!(outcome.bytes_written, 512);
+        assert_eq!(outcome.blocks_transferred, 4);
+        assert!(outcome.audit_log.len() >= 6);
+
+        // Flash counter incremented from 1 -> 2.
+        let counter_raw = ecu
+            .send_command(&format_frame_hex(&encode_read_did(uds_did::FLASH_COUNTER)))
+            .unwrap();
+        let counter_bytes = parse_hex_bytes(&normalize_response_lines(&counter_raw)[0]).unwrap();
+        let counter_val = decode_read_did_response(uds_did::FLASH_COUNTER, &counter_bytes).unwrap();
+        assert_eq!(counter_val, vec![0x00, 0x02]);
+
+        // Reading back via backup returns exact Stage 1 bytes.
+        let readback = FlashTransferEngine::backup_stock_rom(&mut ecu, &profile, &ok_preflight)
+            .expect("readback backup should succeed");
+        assert_eq!(readback.data, stage1_image);
     }
 }

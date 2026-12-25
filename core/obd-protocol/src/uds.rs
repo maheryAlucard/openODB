@@ -13,6 +13,10 @@ pub mod uds_sid {
     pub const SECURITY_ACCESS: u8 = 0x27;
     pub const WRITE_DATA_BY_IDENTIFIER: u8 = 0x2E;
     pub const ROUTINE_CONTROL: u8 = 0x31;
+    pub const REQUEST_DOWNLOAD: u8 = 0x34;
+    pub const REQUEST_UPLOAD: u8 = 0x35;
+    pub const TRANSFER_DATA: u8 = 0x36;
+    pub const REQUEST_TRANSFER_EXIT: u8 = 0x37;
     pub const TESTER_PRESENT: u8 = 0x3E;
     pub const NEGATIVE_RESPONSE: u8 = 0x7F;
 }
@@ -281,6 +285,41 @@ pub fn encode_tester_present(suppress_positive_response: bool) -> Vec<u8> {
     vec![uds_sid::TESTER_PRESENT, subfn]
 }
 
+pub fn encode_request_download(memory_address: u32, memory_size: u32, data_format: u8) -> Vec<u8> {
+    let mut out = Vec::with_capacity(11);
+    out.push(uds_sid::REQUEST_DOWNLOAD);
+    out.push(data_format);
+    out.push(0x44); // 4-byte address, 4-byte size
+    out.extend_from_slice(&memory_address.to_be_bytes());
+    out.extend_from_slice(&memory_size.to_be_bytes());
+    out
+}
+
+pub fn encode_request_upload(memory_address: u32, memory_size: u32, data_format: u8) -> Vec<u8> {
+    let mut out = Vec::with_capacity(11);
+    out.push(uds_sid::REQUEST_UPLOAD);
+    out.push(data_format);
+    out.push(0x44); // 4-byte address, 4-byte size
+    out.extend_from_slice(&memory_address.to_be_bytes());
+    out.extend_from_slice(&memory_size.to_be_bytes());
+    out
+}
+
+pub fn encode_transfer_data(block_seq: u8, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + data.len());
+    out.push(uds_sid::TRANSFER_DATA);
+    out.push(block_seq);
+    out.extend_from_slice(data);
+    out
+}
+
+pub fn encode_request_transfer_exit(params: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1 + params.len());
+    out.push(uds_sid::REQUEST_TRANSFER_EXIT);
+    out.extend_from_slice(params);
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Response Decoders
 // ---------------------------------------------------------------------------
@@ -436,6 +475,58 @@ pub fn decode_tester_present_response(payload: &[u8]) -> Result<(), UdsError> {
     Ok(())
 }
 
+fn decode_max_block_len(body: &[u8], resp_sid_label: &str) -> Result<usize, UdsError> {
+    if body.is_empty() {
+        return Err(UdsError::MalformedPayload(format!(
+            "{resp_sid_label} response missing lengthFormatIdentifier"
+        )));
+    }
+    let num_bytes = (body[0] >> 4) as usize;
+    if num_bytes == 0 || body.len() < 1 + num_bytes {
+        return Err(UdsError::MalformedPayload(format!(
+            "{resp_sid_label} response shorter than declared maxNumberOfBlockLength ({num_bytes} bytes)"
+        )));
+    }
+    let mut max_len: usize = 0;
+    for &b in &body[1..1 + num_bytes] {
+        max_len = (max_len << 8) | (b as usize);
+    }
+    Ok(max_len)
+}
+
+pub fn decode_request_download_response(payload: &[u8]) -> Result<usize, UdsError> {
+    let body = decode_uds_response(uds_sid::REQUEST_DOWNLOAD, payload)?;
+    decode_max_block_len(body, "0x74")
+}
+
+pub fn decode_request_upload_response(payload: &[u8]) -> Result<usize, UdsError> {
+    let body = decode_uds_response(uds_sid::REQUEST_UPLOAD, payload)?;
+    decode_max_block_len(body, "0x75")
+}
+
+pub fn decode_transfer_data_response(
+    expected_block_seq: u8,
+    payload: &[u8],
+) -> Result<Vec<u8>, UdsError> {
+    let body = decode_uds_response(uds_sid::TRANSFER_DATA, payload)?;
+    let Some(&got_seq) = body.first() else {
+        return Err(UdsError::MalformedPayload(
+            "0x76 transfer data response missing blockSequenceCounter".to_string(),
+        ));
+    };
+    if got_seq != expected_block_seq {
+        return Err(UdsError::MalformedPayload(format!(
+            "block sequence mismatch: expected 0x{expected_block_seq:02X}, got 0x{got_seq:02X}"
+        )));
+    }
+    Ok(body[1..].to_vec())
+}
+
+pub fn decode_request_transfer_exit_response(payload: &[u8]) -> Result<Vec<u8>, UdsError> {
+    let body = decode_uds_response(uds_sid::REQUEST_TRANSFER_EXIT, payload)?;
+    Ok(body.to_vec())
+}
+
 pub fn decode_read_dtc_by_status_mask_response(
     payload: &[u8],
 ) -> Result<Vec<UdsDtcRecord>, UdsError> {
@@ -555,5 +646,39 @@ mod tests {
         );
         assert!(UdsNrc::from_byte(0x78).is_response_pending());
         assert_eq!(UdsNrc::from_byte(0xFE).code(), 0xFE);
+    }
+
+    #[test]
+    fn encodes_and_decodes_flash_transfer_services() {
+        let dl = encode_request_download(0x0008_0000, 0x0000_0200, 0x00);
+        assert_eq!(
+            dl,
+            vec![0x34, 0x00, 0x44, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00]
+        );
+        assert_eq!(
+            decode_request_download_response(&[0x74, 0x20, 0x00, 0x82]).unwrap(),
+            130
+        );
+
+        let ul = encode_request_upload(0x0008_0000, 0x0000_0200, 0x00);
+        assert_eq!(ul[0], 0x35);
+        assert_eq!(
+            decode_request_upload_response(&[0x75, 0x20, 0x00, 0x42]).unwrap(),
+            66
+        );
+
+        let td = encode_transfer_data(1, &[0xDE, 0xAD]);
+        assert_eq!(td, vec![0x36, 0x01, 0xDE, 0xAD]);
+        assert_eq!(
+            decode_transfer_data_response(1, &[0x76, 0x01, 0xBE, 0xEF]).unwrap(),
+            vec![0xBE, 0xEF]
+        );
+        assert!(decode_transfer_data_response(2, &[0x76, 0x01]).is_err());
+
+        assert_eq!(encode_request_transfer_exit(&[]), vec![0x37]);
+        assert_eq!(
+            decode_request_transfer_exit_response(&[0x77, 0x00]).unwrap(),
+            vec![0x00]
+        );
     }
 }
