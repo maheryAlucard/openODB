@@ -1,7 +1,10 @@
 package com.openobd.app.core
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.SystemClock
+import com.openobd.app.core.transport.BleTransport
 import com.openobd.app.core.transport.BluetoothClassicTransport
 import com.openobd.app.core.transport.ObdTransport
 import com.openobd.app.core.transport.WifiTcpTransport
@@ -11,7 +14,10 @@ import com.openobd.app.model.DtcUi
 import com.openobd.app.model.FreezeFrameUi
 import com.openobd.app.model.GuidedCheckUi
 import com.openobd.app.model.LiveSensorUi
+import com.openobd.app.model.PairedDeviceUi
 import com.openobd.app.model.ReadinessUi
+import com.openobd.app.model.RecordedRow
+import com.openobd.app.model.RecordingStateUi
 import com.openobd.app.model.SearchCategory
 import com.openobd.app.model.SimScenarioUi
 import com.openobd.app.model.SmartFinderResult
@@ -79,6 +85,11 @@ class ObdCoreBridge {
     private val _activeScenario = MutableStateFlow(SimScenarioUi.MISFIRE)
     val activeScenario: StateFlow<SimScenarioUi> = _activeScenario.asStateFlow()
 
+    private val _recordingState = MutableStateFlow(RecordingStateUi())
+    val recordingState: StateFlow<RecordingStateUi> = _recordingState.asStateFlow()
+
+    private val recordedRows = mutableListOf<RecordedRow>()
+
     val guidedChecks: List<GuidedCheckUi> = engine.guidedChecks().map { c ->
         GuidedCheckUi(
             id = c.id,
@@ -134,6 +145,26 @@ class ObdCoreBridge {
     fun connectBluetooth(context: Context, address: String) {
         connectExternalTransport(BluetoothClassicTransport(context.applicationContext, address))
     }
+
+    fun connectBle(context: Context, address: String) {
+        connectExternalTransport(BleTransport(context.applicationContext, address))
+    }
+
+    @SuppressLint("MissingPermission")
+    fun listPairedBluetoothDevices(context: Context): List<PairedDeviceUi> = runCatching {
+        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val bonded = manager?.adapter?.bondedDevices.orEmpty()
+        bonded.map { device ->
+            val name = device.name ?: "Unnamed Device"
+            val upper = name.uppercase()
+            val likelyObd = OBD_KEYWORDS.any { upper.contains(it) }
+            PairedDeviceUi(
+                name = name,
+                address = device.address,
+                isLikelyObd = likelyObd,
+            )
+        }.sortedWith(compareByDescending<PairedDeviceUi> { it.isLikelyObd }.thenBy { it.name })
+    }.getOrDefault(emptyList())
 
     private fun connectExternalTransport(transport: ObdTransport) {
         pollJob?.cancel()
@@ -236,10 +267,87 @@ class ObdCoreBridge {
                             }
                         }
                         _sensors.value = updated
+                        recordSnapshotIfActive(nowMs.toLong(), updated)
                     }
                 }
                 delay(POLL_TICK_MS)
             }
+        }
+    }
+
+    private fun recordSnapshotIfActive(timestampMs: Long, snapshot: List<LiveSensorUi>) {
+        if (!_recordingState.value.isRecording) return
+        synchronized(recordedRows) {
+            if (recordedRows.size >= MAX_RECORDED_ROWS) return
+            recordedRows += RecordedRow(
+                timestampMs = timestampMs,
+                values = snapshot.associate { it.shortName to it.value },
+            )
+            _recordingState.value = _recordingState.value.copy(sampleCount = recordedRows.size)
+        }
+    }
+
+    fun toggleRecording() {
+        if (_recordingState.value.isRecording) {
+            _recordingState.value = _recordingState.value.copy(isRecording = false)
+        } else {
+            synchronized(recordedRows) {
+                recordedRows.clear()
+            }
+            _recordingState.value = RecordingStateUi(
+                isRecording = true,
+                sampleCount = 0,
+                startedAtMs = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    fun buildSessionCsv(): String {
+        val columns = _sensors.value.map { it.shortName }
+        val sb = StringBuilder()
+        sb.append("timestamp_ms,").append(columns.joinToString(",")).append('\n')
+        synchronized(recordedRows) {
+            for (row in recordedRows) {
+                sb.append(row.timestampMs)
+                for (col in columns) {
+                    val v = row.values[col]
+                    sb.append(',').append(v?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "")
+                }
+                sb.append('\n')
+            }
+        }
+        return sb.toString()
+    }
+
+    fun buildHealthReportText(): String = buildString {
+        appendLine("OpenOBD Vehicle Health Report")
+        appendLine("==============================")
+        appendLine("VIN: ${_vin.value}")
+        appendLine("Connection: ${_activeTransportName.value}")
+        _readiness.value?.let { r ->
+            appendLine("MIL Lamp: ${if (r.milOn) "ON" else "OFF"}")
+            appendLine("Readiness Monitors: ${r.readyCount}/${r.supportedCount} ready")
+        }
+        appendLine("Discovered PIDs: ${_supportedPidCount.value}")
+        appendLine()
+        val dtcs = _dtcs.value
+        appendLine("Fault Codes (${dtcs.size}):")
+        if (dtcs.isEmpty()) {
+            appendLine("  None detected")
+        } else {
+            dtcs.forEach { d ->
+                appendLine("  - [${d.group.label}] ${d.code}: ${d.title}")
+            }
+        }
+        _freezeFrame.value?.let { ff ->
+            appendLine()
+            appendLine("Freeze Frame (${ff.dtcCode}):")
+            appendLine("  RPM: ${ff.rpm ?: "-"} | Coolant: ${ff.coolantTempC ?: "-"} °C | Speed: ${ff.speedKmh ?: "-"} km/h")
+        }
+        appendLine()
+        appendLine("Latest Live Readings:")
+        _sensors.value.forEach { s ->
+            appendLine("  ${s.shortName} (${s.plainName}): ${String.format(java.util.Locale.US, "%.1f", s.value)} ${s.unit}")
         }
     }
 
@@ -368,5 +476,9 @@ class ObdCoreBridge {
     companion object {
         private const val POLL_TICK_MS = 100L
         private const val MAX_CHART_POINTS = 60
+        private const val MAX_RECORDED_ROWS = 5000
+        private val OBD_KEYWORDS = listOf(
+            "OBD", "ELM", "VLINK", "VEEPEAK", "KONNWEI", "CARISTA", "OBDLINK", "BFIX", "VGATE",
+        )
     }
 }

@@ -87,3 +87,20 @@ enum class SimScenarioUi(val label: String) {
     LEAN_TRIM("Lean Trim"),
     HEALTHY("Healthy"),
 }
+
+data class PairedDeviceUi(
+    val name: String,
+    val address: String,
+    val isLikelyObd: Boolean,
+)
+
+data class RecordedRow(
+    val timestampMs: Long,
+    val values: Map<String, Double>,
+)
+
+data class RecordingStateUi(
+    val isRecording: Boolean = false,
+    val sampleCount: Int = 0,
+    val startedAtMs: Long? = null,
+)

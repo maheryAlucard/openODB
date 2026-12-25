@@ -21,6 +21,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
@@ -51,6 +53,14 @@ fun LiveDashboardScreen(
     val sensors by bridge.sensors.collectAsState()
     var chartMode by remember { mutableStateOf(true) }
     var hudMirror by remember { mutableStateOf(false) }
+    val view = LocalView.current
+
+    DisposableEffect(view, hudMirror) {
+        view.keepScreenOn = hudMirror
+        onDispose {
+            view.keepScreenOn = false
+        }
+    }
 
     Column(
         modifier = modifier
