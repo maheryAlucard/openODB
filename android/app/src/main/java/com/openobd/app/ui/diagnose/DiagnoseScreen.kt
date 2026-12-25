@@ -121,7 +121,7 @@ fun DiagnoseScreen(
                             )
                             Text(
                                 text = "Engine state captured when the fault first triggered:",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Row(
@@ -183,7 +183,7 @@ fun DiagnoseScreen(
                         if (dtc.likelyCauses.isNotEmpty()) {
                             Text(
                                 text = "Likely causes: ${dtc.likelyCauses.joinToString(" · ")}",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
                         if (dtc.relatedPids.isNotEmpty()) {
@@ -245,7 +245,7 @@ fun DiagnoseScreen(
                                         )
                                         Text(
                                             text = "${t.testName} · ${t.value} (limits ${t.min}–${t.max})",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }

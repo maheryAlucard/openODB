@@ -63,6 +63,7 @@ fun HomeScreen(
     onOpenLive: () -> Unit,
     onOpenDiagnose: () -> Unit,
     onOpenGuidedCheck: (String) -> Unit,
+    onOpenConnectionDiagnostics: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val status by bridge.connectionStatus.collectAsState()
@@ -212,7 +213,7 @@ fun HomeScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(device.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(device.address, style = MaterialTheme.typography.labelSmall)
+                                    Text(device.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (device.isLikelyObd) {
                                     AssistChip(onClick = {}, label = { Text("OBD") })
@@ -310,7 +311,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Outlined.Search, contentDescription = null)
+                    Icon(Icons.Outlined.Search, contentDescription = "Search")
                     Text(
                         text = "Search sensor, fault code (P0301), or symptom…",
                         style = MaterialTheme.typography.bodyMedium,
@@ -377,16 +378,25 @@ fun HomeScreen(
                     if (status == ConnectionStatus.ERROR && !lastError.isNullOrBlank()) {
                         Text(
                             text = lastError!!,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
                         )
+                    }
+
+                    if (!connected) {
+                        OutlinedButton(
+                            onClick = onOpenConnectionDiagnostics,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Connection diagnostics")
+                        }
                     }
 
                     if (connected && readiness != null) {
                         val r = readiness!!
                         Text(
                             text = "Readiness: ${r.readyCount}/${r.supportedCount} monitors ready · $supportedPidCount PIDs discovered",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -456,12 +466,7 @@ fun HomeScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = "View all",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable(onClick = onOpenLive),
-                )
+                TextButton(onClick = onOpenLive) { Text("View all") }
             }
         }
 
@@ -480,7 +485,7 @@ fun HomeScreen(
                 ) {
                     Column {
                         Text(s.plainName, style = MaterialTheme.typography.bodyLarge)
-                        Text(s.shortName, style = MaterialTheme.typography.labelSmall)
+                        Text(s.shortName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(
                         text = "${formatHomeValue(s)} ${s.unit}",
@@ -513,7 +518,7 @@ fun HomeScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(check.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(check.summary, style = MaterialTheme.typography.bodySmall)
+                    Text(check.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

@@ -74,7 +74,7 @@ fun SmartFinderScreen(
                     onValueChange = { query = it },
                     placeholder = { Text("RPM, overheating, P0301, battery…") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                 )
             }
 
@@ -170,9 +170,20 @@ fun SmartFinderScreen(
                                         label = { Text(hit.matchReason, maxLines = 1) },
                                     )
                                 }
-                                Text(hit.subtitle, style = MaterialTheme.typography.bodySmall)
+                                Text(hit.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                    }
+                }
+
+                if (query.isNotBlank() && results.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            text = "No matches for \"$query\". Try a sensor name (RPM), a fault code (P0301) or a symptom (overheating).",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
                     }
                 }
 
@@ -225,7 +236,7 @@ fun SmartFinderScreen(
                                     )
                                 }
                             }
-                            Text(hit.subtitle, style = MaterialTheme.typography.bodySmall)
+                            Text(hit.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

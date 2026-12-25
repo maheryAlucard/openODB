@@ -93,7 +93,7 @@ fun GuidedCheckScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
-                            Text("Active Fault Summary", style = MaterialTheme.typography.labelLarge)
+                            Text("Active Fault Summary", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 text = if (activeFaults == 0) "No active DTCs" else "$activeFaults active DTC(s) detected",
                                 style = MaterialTheme.typography.titleMedium,
@@ -117,7 +117,7 @@ fun GuidedCheckScreen(
 
             item {
                 Text(
-                    text = "Step-by-Step Checklist",
+                    text = "Step-by-Step Checklist · ${completedSteps.values.count { it }}/${check.steps.size} done",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -141,7 +141,9 @@ fun GuidedCheckScreen(
                         )
                         Text(
                             text = "${index + 1}. $stepText",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            textDecoration = if (checked) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
                         )
                     }
                 }

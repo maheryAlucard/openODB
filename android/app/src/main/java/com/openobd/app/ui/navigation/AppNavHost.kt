@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.ui.diagnose.DiagnoseScreen
+import com.openobd.app.ui.diagnostics.ConnectionDiagnosticsScreen
 import com.openobd.app.ui.finder.SmartFinderScreen
 import com.openobd.app.ui.guided.GuidedCheckScreen
 import com.openobd.app.ui.home.HomeScreen
@@ -43,8 +44,14 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 fun AppNavHost(bridge: ObdCoreBridge) {
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSmartFinder by remember { mutableStateOf(false) }
+    var showConnDiag by remember { mutableStateOf(false) }
     var activeGuidedCheckId by remember { mutableStateOf<String?>(null) }
     val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+
+    if (showConnDiag) {
+        ConnectionDiagnosticsScreen(bridge = bridge, onClose = { showConnDiag = false })
+        return
+    }
 
     if (showSmartFinder) {
         SmartFinderScreen(
@@ -92,6 +99,7 @@ fun AppNavHost(bridge: ObdCoreBridge) {
                 bridge = bridge,
                 modifier = mod,
                 onOpenFinder = { showSmartFinder = true },
+                onOpenConnectionDiagnostics = { showConnDiag = true },
                 onOpenLive = { currentTab = AppTab.LIVE },
                 onOpenDiagnose = { currentTab = AppTab.DIAGNOSE },
                 onOpenGuidedCheck = { checkId -> activeGuidedCheckId = checkId },

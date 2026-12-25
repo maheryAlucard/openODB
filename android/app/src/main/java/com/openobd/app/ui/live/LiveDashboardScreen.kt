@@ -252,24 +252,33 @@ fun LiveDashboardScreen(
                             Text(s.plainName, style = MaterialTheme.typography.titleMedium)
                             Text(
                                 text = "PID 01${s.pid.toString(16).uppercase().padStart(2, '0')} · ${s.shortName}",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (s.isWarning) {
+                                Text(
+                                    text = "Out of alert range",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "${formatSensorValue(s)} ${s.unit}",
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = accentColor,
                             )
                             TextButton(onClick = openEditor) {
-                                Text("Alert")
+                                Text("Alerts")
                             }
                         }
                     }
 
                     if (viewMode == LiveViewMode.CHARTS) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         SensorLineChart(
                             samples = s.history,
                             lineColor = accentColor,
@@ -328,7 +337,7 @@ private fun SensorGaugeView(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(
-            modifier = Modifier.size(86.dp),
+            modifier = Modifier.size(104.dp),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -381,7 +390,7 @@ private fun SensorGaugeView(
             }
             Text(
                 text = formatSensorValue(sensor),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = accentColor,
             )
@@ -442,8 +451,8 @@ private fun SensorLineChart(
 ) {
     if (samples.size < 2) {
         Text(
-            text = "Connect to Virtual ECU to stream live ring-buffer chart…",
-            style = MaterialTheme.typography.labelSmall,
+            text = "Waiting for data. Connect an adapter or the Virtual ECU to see the live chart.",
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         return
@@ -457,7 +466,7 @@ private fun SensorLineChart(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(68.dp),
+                .height(88.dp),
         ) {
             val w = size.width
             val h = size.height

@@ -261,7 +261,7 @@ fun SessionsScreen(
                     exportStatus?.let { msg ->
                         Text(
                             text = msg,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.secondary,
                         )
                     }
@@ -300,7 +300,7 @@ fun SessionsScreen(
                                 } else {
                                     "Opt-in: append GPS speed, altitude & coords to logs"
                                 },
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -334,7 +334,7 @@ fun SessionsScreen(
                             )
                             Text(
                                 text = "POST JSON telemetry every 5s while streaming",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -383,7 +383,7 @@ fun SessionsScreen(
                     webhookConfig.lastStatus?.let { st ->
                         Text(
                             text = st,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.secondary,
                         )
                     }
@@ -407,7 +407,7 @@ fun SessionsScreen(
                     ) {
                         Text("Connected Session", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text("VIN: $vin", style = MaterialTheme.typography.bodySmall)
-                        Text("Adapter: $transportName", style = MaterialTheme.typography.labelSmall)
+                        Text("Adapter: $transportName", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -441,7 +441,7 @@ fun SessionsScreen(
                                 )
                                 Text(
                                     text = "${session.adapterName} · ${dateFormatter.format(Date(session.startedAtMs))}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                             AssistChip(
@@ -506,13 +506,13 @@ fun SessionsScreen(
                             )
                             Text(
                                 text = dateFormatter.format(Date(entry.seenAtMs)),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
                         Text(entry.title, style = MaterialTheme.typography.bodySmall)
                         Text(
                             text = "VIN: ${entry.vin}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -543,7 +543,7 @@ fun SessionsScreen(
                 ) {
                     Text(v.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text("VIN: ${v.vin}", style = MaterialTheme.typography.bodySmall)
-                    Text("${v.adapterName} · ${v.lastConnected} (tap to rename)", style = MaterialTheme.typography.labelSmall)
+                    Text("${v.adapterName} · ${v.lastConnected} (tap to rename)", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
