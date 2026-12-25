@@ -64,12 +64,17 @@ class BleTransport(
                     newState: Int,
                 ) {
                     if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                        runCatching { g.requestMtu(185) }
-                        g.discoverServices()
+                        if (!runCatching { g.requestMtu(185) }.getOrDefault(false)) {
+                            g.discoverServices()
+                        }
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                         ready.completeExceptionally(IllegalStateException("BLE disconnected (status=$status)"))
                         pendingResponse?.completeExceptionally(IllegalStateException("BLE disconnected"))
                     }
+                }
+
+                override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+                    g.discoverServices()
                 }
 
                 override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
@@ -86,7 +91,16 @@ class BleTransport(
                     }
                     writeChar = w
                     notifyChar = n
-                    enableNotifications(g, n)
+                    if (!enableNotifications(g, n)) {
+                        ready.complete(Unit)
+                    }
+                }
+
+                override fun onDescriptorWrite(
+                    g: BluetoothGatt,
+                    descriptor: BluetoothGattDescriptor,
+                    status: Int,
+                ) {
                     ready.complete(Unit)
                 }
 
@@ -189,11 +203,12 @@ class BleTransport(
     }
 
     @SuppressLint("MissingPermission")
-    private fun enableNotifications(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+    private fun enableNotifications(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic): Boolean {
         g.setCharacteristicNotification(characteristic, true)
-        val cccd = characteristic.getDescriptor(CCCD_UUID) ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        val cccd = characteristic.getDescriptor(CCCD_UUID) ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+                android.bluetooth.BluetoothStatusCodes.SUCCESS
         } else {
             @Suppress("DEPRECATION")
             cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE

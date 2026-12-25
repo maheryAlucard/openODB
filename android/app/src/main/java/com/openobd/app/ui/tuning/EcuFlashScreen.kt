@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -37,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +49,8 @@ import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.FlashAuditUi
 import com.openobd.app.model.ImageValidationUi
+import com.openobd.app.ui.components.ActionResultBanner
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,6 +59,8 @@ fun EcuFlashScreen(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val status by bridge.connectionStatus.collectAsState()
     val connected = status == ConnectionStatus.CONNECTED_SIMULATOR ||
         status == ConnectionStatus.CONNECTED_ADAPTER
@@ -69,8 +75,15 @@ fun EcuFlashScreen(
     var loadedImageName by remember { mutableStateOf<String?>(null) }
     var imageValidation by remember { mutableStateOf<ImageValidationUi?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
     var showFlashConfirm by remember { mutableStateOf(false) }
     var showRestoreConfirm by remember { mutableStateOf(false) }
+
+    fun showStatus(message: String, isError: Boolean = false) {
+        statusMessage = message
+        statusIsError = isError
+        scope.launch { listState.animateScrollToItem(0) }
+    }
 
     LaunchedEffect(connected, acknowledged, simulateSafeBench) {
         bridge.refreshFlashPreflight(
@@ -87,9 +100,9 @@ fun EcuFlashScreen(
         runCatching {
             context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
                 ?: error("Unable to open destination file")
-            statusMessage = "Saved stock ROM backup (${data.size} bytes)."
+            showStatus("Saved stock ROM backup (${data.size} bytes).", isError = false)
         }.onFailure { err ->
-            statusMessage = "Backup save failed: ${err.message ?: "error"}"
+            showStatus("Backup save failed: ${err.message ?: "error"}", isError = true)
         }
     }
 
@@ -102,10 +115,11 @@ fun EcuFlashScreen(
                 ?: error("Unable to read selected .bin file")
             loadedImage = bytes
             loadedImageName = uri.lastPathSegment ?: "calibration.bin"
-            imageValidation = bridge.validateCalibrationImage(bytes)
-            statusMessage = imageValidation?.detail
+            val validation = bridge.validateCalibrationImage(bytes)
+            imageValidation = validation
+            showStatus(validation.detail, isError = !validation.valid)
         }.onFailure { err ->
-            statusMessage = "Failed to load .bin file: ${err.message ?: "error"}"
+            showStatus("Failed to load .bin file: ${err.message ?: "error"}", isError = true)
         }
     }
 
@@ -124,6 +138,7 @@ fun EcuFlashScreen(
         },
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -131,6 +146,46 @@ fun EcuFlashScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item { Spacer(Modifier.height(2.dp)) }
+
+            // Action Result Banner (always on top)
+            statusMessage?.let { msg ->
+                item(key = "status_banner") {
+                    ActionResultBanner(
+                        title = if (statusIsError) "Action Failed" else "Action Complete",
+                        message = msg,
+                        isError = statusIsError,
+                        onDismiss = { statusMessage = null },
+                    )
+                }
+            }
+
+            // Audit Log Card (surfaced near the top right after outcomes)
+            if (latestAudit.isNotEmpty()) {
+                item(key = "audit_log") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Flash Audit Log",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            latestAudit.forEach { entry ->
+                                Text(
+                                    text = "• [${entry.stage}] ${entry.message}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // Safety Banner
             item {
@@ -266,9 +321,9 @@ fun EcuFlashScreen(
                                         userAcknowledged = acknowledged,
                                         simulateSafeBench = isSimulator && simulateSafeBench,
                                     ) { result ->
-                                        statusMessage = result.fold(
-                                            onSuccess = { "Stock ROM backup completed (${it.sizeBytes} bytes, CRC32 ${it.checksumHex})." },
-                                            onFailure = { "Backup failed: ${it.message}" },
+                                        result.fold(
+                                            onSuccess = { showStatus("Stock ROM backup completed (${it.sizeBytes} bytes, CRC32 ${it.checksumHex}).", isError = false) },
+                                            onFailure = { showStatus("Backup failed: ${it.message}", isError = true) },
                                         )
                                     }
                                 },
@@ -338,13 +393,6 @@ fun EcuFlashScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        statusMessage?.let { msg ->
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
                         val canFlash = connected &&
                             (preflight?.canProceed == true) &&
                             backup != null &&
@@ -366,34 +414,6 @@ fun EcuFlashScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Restore Stock Backup (Recovery)")
-                        }
-                    }
-                }
-            }
-
-            // Audit Log Card
-            if (latestAudit.isNotEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "Flash Audit Log",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            latestAudit.forEach { entry ->
-                                Text(
-                                    text = "• [${entry.stage}] ${entry.message}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
                     }
                 }
@@ -421,9 +441,9 @@ fun EcuFlashScreen(
                                 userAcknowledged = acknowledged,
                                 simulateSafeBench = isSimulator && simulateSafeBench,
                             ) { result ->
-                                statusMessage = result.fold(
-                                    onSuccess = { "Flash succeeded: ${it.bytesWritten} bytes across ${it.blocksTransferred} blocks (CRC32 ${it.checksumHex})." },
-                                    onFailure = { "Flash failed: ${it.message}" },
+                                result.fold(
+                                    onSuccess = { showStatus("Flash succeeded: ${it.bytesWritten} bytes across ${it.blocksTransferred} blocks (CRC32 ${it.checksumHex}).", isError = false) },
+                                    onFailure = { showStatus("Flash failed: ${it.message}", isError = true) },
                                 )
                             }
                         }
@@ -453,9 +473,9 @@ fun EcuFlashScreen(
                             userAcknowledged = acknowledged,
                             simulateSafeBench = isSimulator && simulateSafeBench,
                         ) { result ->
-                            statusMessage = result.fold(
-                                onSuccess = { "Stock recovery complete: ${it.bytesWritten} bytes restored (CRC32 ${it.checksumHex})." },
-                                onFailure = { "Recovery failed: ${it.message}" },
+                            result.fold(
+                                onSuccess = { showStatus("Stock recovery complete: ${it.bytesWritten} bytes restored (CRC32 ${it.checksumHex}).", isError = false) },
+                                onFailure = { showStatus("Recovery failed: ${it.message}", isError = true) },
                             )
                         }
                     },

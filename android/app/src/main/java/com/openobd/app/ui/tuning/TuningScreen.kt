@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -36,10 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +60,8 @@ import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DynoPointUi
 import com.openobd.app.model.ServiceRoutineUi
 import com.openobd.app.model.VehicleDynamicsUi
+import com.openobd.app.ui.components.ActionResultBanner
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,6 +75,8 @@ fun TuningScreen(
     onOpenEcuFlash: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val status by bridge.connectionStatus.collectAsState()
     val connected = status == ConnectionStatus.CONNECTED_SIMULATOR ||
         status == ConnectionStatus.CONNECTED_ADAPTER
@@ -82,9 +89,25 @@ fun TuningScreen(
     val lastRoutineOutcome by bridge.lastRoutineOutcome.collectAsState()
     val isSimulator = status == ConnectionStatus.CONNECTED_SIMULATOR
 
-    var exportStatus by remember { mutableStateOf<String?>(null) }
+    var bannerMessage by remember { mutableStateOf<String?>(null) }
+    var bannerIsError by remember { mutableStateOf(false) }
     var showDynamicsEditor by remember { mutableStateOf(false) }
     var pendingRoutine by remember { mutableStateOf<ServiceRoutineUi?>(null) }
+    val prevRoutineOutcome = remember { mutableStateOf(lastRoutineOutcome) }
+
+    fun showBanner(message: String, isError: Boolean = false) {
+        bannerMessage = message
+        bannerIsError = isError
+        scope.launch { listState.animateScrollToItem(0) }
+    }
+
+    LaunchedEffect(lastRoutineOutcome) {
+        val current = lastRoutineOutcome
+        if (current != null && current != prevRoutineOutcome.value) {
+            prevRoutineOutcome.value = current
+            showBanner(current.message, isError = !current.succeeded)
+        }
+    }
 
     var weightText by remember(dynamics) { mutableStateOf(formatNum(dynamics.curbWeightKg, 0)) }
     var cdText by remember(dynamics) { mutableStateOf(formatNum(dynamics.dragCoefficient, 2)) }
@@ -99,15 +122,15 @@ fun TuningScreen(
         runCatching {
             val csv = bridge.exportTunerCsv(includeDerived = true)
             if (csv.isBlank()) {
-                exportStatus = "No samples recorded yet — connect and poll first."
+                showBanner("No samples recorded yet — connect and poll first.", isError = true)
                 return@rememberLauncherForActivityResult
             }
             context.contentResolver.openOutputStream(uri)?.use { stream ->
                 stream.write(csv.toByteArray(Charsets.UTF_8))
             } ?: error("Unable to open destination file")
-            exportStatus = "Saved Datazap CSV (${csv.lines().count { it.isNotBlank() } - 1} rows)"
+            showBanner("Saved Datazap CSV (${csv.lines().count { it.isNotBlank() } - 1} rows)", isError = false)
         }.onFailure { err ->
-            exportStatus = "Export failed: ${err.message ?: "unknown error"}"
+            showBanner("Export failed: ${err.message ?: "unknown error"}", isError = true)
         }
     }
 
@@ -131,6 +154,7 @@ fun TuningScreen(
         },
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -138,6 +162,17 @@ fun TuningScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item { Spacer(Modifier.height(2.dp)) }
+
+            bannerMessage?.let { msg ->
+                item(key = "banner") {
+                    ActionResultBanner(
+                        title = if (bannerIsError) "Action Failed" else "Action Complete",
+                        message = msg,
+                        isError = bannerIsError,
+                        onDismiss = { bannerMessage = null },
+                    )
+                }
+            }
 
             // 1. Tuner Log Mode Card
             item {
@@ -202,13 +237,6 @@ fun TuningScreen(
                                 Spacer(Modifier.padding(start = 6.dp))
                                 Text("Export Datazap CSV")
                             }
-                        }
-                        exportStatus?.let { msg ->
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
@@ -411,6 +439,7 @@ fun TuningScreen(
                                         ),
                                     )
                                     showDynamicsEditor = false
+                                    showBanner("Vehicle dynamics saved.", isError = false)
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -492,18 +521,6 @@ fun TuningScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-
-                        lastRoutineOutcome?.let { out ->
-                            Text(
-                                text = out.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (out.succeeded) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                },
-                            )
-                        }
 
                         bridge.serviceRoutines.forEach { routine ->
                             Row(

@@ -43,12 +43,15 @@ pub fn evaluate_flash_preflight(input: &FlashPreflightInput) -> FlashPreflightRe
         detail: input.adapter_reason.clone(),
     });
 
-    let voltage_ok = input.battery_voltage_v >= MIN_FLASH_VOLTAGE_V;
+    let voltage_ok =
+        input.battery_voltage_v.is_finite() && input.battery_voltage_v >= MIN_FLASH_VOLTAGE_V;
     checks.push(PreflightCheckItem {
         id: "voltage",
         label: "Battery Voltage",
         passed: voltage_ok,
-        detail: if voltage_ok {
+        detail: if !input.battery_voltage_v.is_finite() {
+            "No live battery voltage reading received yet. Wait for live telemetry.".to_string()
+        } else if voltage_ok {
             format!("{:.1} V (minimum {MIN_FLASH_VOLTAGE_V:.1} V)", input.battery_voltage_v)
         } else {
             format!(
@@ -58,12 +61,14 @@ pub fn evaluate_flash_preflight(input: &FlashPreflightInput) -> FlashPreflightRe
         },
     });
 
-    let engine_off = input.engine_rpm <= MAX_FLASH_RPM;
+    let engine_off = input.engine_rpm.is_finite() && input.engine_rpm <= MAX_FLASH_RPM;
     checks.push(PreflightCheckItem {
         id: "engine_off",
         label: "Engine Stopped (KOEO)",
         passed: engine_off,
-        detail: if engine_off {
+        detail: if !input.engine_rpm.is_finite() {
+            "No live engine RPM reading received yet. Wait for live telemetry.".to_string()
+        } else if engine_off {
             format!("{:.0} RPM (Key ON, Engine OFF)", input.engine_rpm)
         } else {
             format!(
@@ -73,12 +78,15 @@ pub fn evaluate_flash_preflight(input: &FlashPreflightInput) -> FlashPreflightRe
         },
     });
 
-    let stationary = input.vehicle_speed_kmh <= MAX_FLASH_SPEED_KMH;
+    let stationary =
+        input.vehicle_speed_kmh.is_finite() && input.vehicle_speed_kmh <= MAX_FLASH_SPEED_KMH;
     checks.push(PreflightCheckItem {
         id: "stationary",
         label: "Vehicle Stationary",
         passed: stationary,
-        detail: if stationary {
+        detail: if !input.vehicle_speed_kmh.is_finite() {
+            "No live vehicle speed reading received yet. Wait for live telemetry.".to_string()
+        } else if stationary {
             format!("{:.1} km/h (parked)", input.vehicle_speed_kmh)
         } else {
             format!(
@@ -181,5 +189,35 @@ mod tests {
         let mut inp = passing_input();
         inp.user_acknowledged = false;
         assert!(!evaluate_flash_preflight(&inp).can_proceed);
+    }
+
+    #[test]
+    fn blocks_nan_missing_telemetry() {
+        let mut inp = passing_input();
+        inp.battery_voltage_v = f64::NAN;
+        let report = evaluate_flash_preflight(&inp);
+        assert!(!report.can_proceed);
+        assert!(report
+            .blocking_reasons
+            .iter()
+            .any(|r| r.contains("No live battery voltage")));
+
+        let mut inp = passing_input();
+        inp.engine_rpm = f64::NAN;
+        let report = evaluate_flash_preflight(&inp);
+        assert!(!report.can_proceed);
+        assert!(report
+            .blocking_reasons
+            .iter()
+            .any(|r| r.contains("No live engine RPM")));
+
+        let mut inp = passing_input();
+        inp.vehicle_speed_kmh = f64::NAN;
+        let report = evaluate_flash_preflight(&inp);
+        assert!(!report.can_proceed);
+        assert!(report
+            .blocking_reasons
+            .iter()
+            .any(|r| r.contains("No live vehicle speed")));
     }
 }

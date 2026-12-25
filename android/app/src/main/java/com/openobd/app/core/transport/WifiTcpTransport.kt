@@ -1,6 +1,8 @@
 package com.openobd.app.core.transport
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
@@ -21,6 +23,7 @@ class WifiTcpTransport(
     private var socket: Socket? = null
     private var input: InputStream? = null
     private var output: OutputStream? = null
+    private val commandMutex = Mutex()
 
     override suspend fun connect(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -37,25 +40,28 @@ class WifiTcpTransport(
         }
     }
 
-    override suspend fun sendCommand(command: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val out = output ?: error("Wi-Fi socket not connected")
-            val inp = input ?: error("Wi-Fi socket not connected")
+    override suspend fun sendCommand(command: String): Result<String> = commandMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val out = output ?: error("Wi-Fi socket not connected")
+                val inp = input ?: error("Wi-Fi socket not connected")
 
-            val payload = "${command.trim()}\r".toByteArray(StandardCharsets.US_ASCII)
-            out.write(payload)
-            out.flush()
+                val payload = "${command.trim()}\r".toByteArray(StandardCharsets.US_ASCII)
+                out.write(payload)
+                out.flush()
 
-            val sb = StringBuilder(64)
-            val buf = ByteArray(256)
-            while (true) {
-                val read = inp.read(buf)
-                if (read == -1) break
-                val chunk = String(buf, 0, read, StandardCharsets.US_ASCII)
-                sb.append(chunk)
-                if (chunk.contains('>')) break
+                val sb = StringBuilder(64)
+                val buf = ByteArray(256)
+                val deadline = System.currentTimeMillis() + readTimeoutMs
+                while (System.currentTimeMillis() < deadline) {
+                    val read = inp.read(buf)
+                    if (read == -1) break
+                    val chunk = String(buf, 0, read, StandardCharsets.US_ASCII)
+                    sb.append(chunk)
+                    if (chunk.contains('>')) break
+                }
+                sb.toString()
             }
-            sb.toString()
         }
     }
 

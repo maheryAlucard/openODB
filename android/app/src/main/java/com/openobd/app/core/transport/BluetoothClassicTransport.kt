@@ -6,6 +6,9 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
@@ -26,6 +29,7 @@ class BluetoothClassicTransport(
     private var socket: BluetoothSocket? = null
     private var input: InputStream? = null
     private var output: OutputStream? = null
+    private val commandMutex = Mutex()
 
     @SuppressLint("MissingPermission")
     override suspend fun connect(): Result<Unit> = withContext(Dispatchers.IO) {
@@ -54,25 +58,40 @@ class BluetoothClassicTransport(
         }
     }
 
-    override suspend fun sendCommand(command: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val out = output ?: error("Bluetooth socket not connected")
-            val inp = input ?: error("Bluetooth socket not connected")
+    override suspend fun sendCommand(command: String): Result<String> = commandMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val out = output ?: error("Bluetooth socket not connected")
+                val inp = input ?: error("Bluetooth socket not connected")
 
-            val payload = "${command.trim()}\r".toByteArray(StandardCharsets.US_ASCII)
-            out.write(payload)
-            out.flush()
+                val payload = "${command.trim()}\r".toByteArray(StandardCharsets.US_ASCII)
+                out.write(payload)
+                out.flush()
 
-            val sb = StringBuilder(64)
-            val buf = ByteArray(256)
-            while (true) {
-                val read = inp.read(buf)
-                if (read == -1) break
-                val chunk = String(buf, 0, read, StandardCharsets.US_ASCII)
-                sb.append(chunk)
-                if (chunk.contains('>')) break
+                val sb = StringBuilder(64)
+                val buf = ByteArray(256)
+                val deadline = System.currentTimeMillis() + COMMAND_TIMEOUT_MS
+                var promptReceived = false
+                while (System.currentTimeMillis() < deadline) {
+                    val avail = inp.available()
+                    if (avail > 0) {
+                        val read = inp.read(buf, 0, minOf(buf.size, avail))
+                        if (read == -1) break
+                        val chunk = String(buf, 0, read, StandardCharsets.US_ASCII)
+                        sb.append(chunk)
+                        if (chunk.contains('>')) {
+                            promptReceived = true
+                            break
+                        }
+                    } else {
+                        delay(10L)
+                    }
+                }
+                if (!promptReceived) {
+                    throw IllegalStateException("Bluetooth command timed out after ${COMMAND_TIMEOUT_MS}ms")
+                }
+                sb.toString()
             }
-            sb.toString()
         }
     }
 
@@ -86,6 +105,7 @@ class BluetoothClassicTransport(
     }
 
     companion object {
+        private const val COMMAND_TIMEOUT_MS = 4000L
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     }
 }

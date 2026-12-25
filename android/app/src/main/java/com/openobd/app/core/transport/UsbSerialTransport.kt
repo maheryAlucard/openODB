@@ -5,6 +5,8 @@ import android.hardware.usb.UsbManager
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 
@@ -16,6 +18,7 @@ class UsbSerialTransport(
     override val name: String = "USB Serial Adapter",
 ) : ObdTransport {
     private var port: UsbSerialPort? = null
+    private val commandMutex = Mutex()
 
     override suspend fun connect(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -69,24 +72,26 @@ class UsbSerialTransport(
         }
     }
 
-    override suspend fun sendCommand(command: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val activePort = port ?: error("USB serial port not connected")
-            val payload = "${command.trim()}\r".toByteArray(StandardCharsets.US_ASCII)
-            activePort.write(payload, WRITE_TIMEOUT_MS)
+    override suspend fun sendCommand(command: String): Result<String> = commandMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val activePort = port ?: error("USB serial port not connected")
+                val payload = "${command.trim()}\r".toByteArray(StandardCharsets.US_ASCII)
+                activePort.write(payload, WRITE_TIMEOUT_MS)
 
-            val sb = StringBuilder(64)
-            val buf = ByteArray(256)
-            val deadline = System.currentTimeMillis() + READ_TIMEOUT_MS
-            while (System.currentTimeMillis() < deadline) {
-                val read = activePort.read(buf, 250)
-                if (read > 0) {
-                    val chunk = String(buf, 0, read, StandardCharsets.US_ASCII)
-                    sb.append(chunk)
-                    if (chunk.contains('>')) break
+                val sb = StringBuilder(64)
+                val buf = ByteArray(256)
+                val deadline = System.currentTimeMillis() + READ_TIMEOUT_MS
+                while (System.currentTimeMillis() < deadline) {
+                    val read = activePort.read(buf, 250)
+                    if (read > 0) {
+                        val chunk = String(buf, 0, read, StandardCharsets.US_ASCII)
+                        sb.append(chunk)
+                        if (chunk.contains('>')) break
+                    }
                 }
+                sb.toString()
             }
-            sb.toString()
         }
     }
 

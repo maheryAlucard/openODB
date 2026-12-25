@@ -1,11 +1,13 @@
 package com.openobd.app.core
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -37,6 +39,8 @@ class ObdSessionService : Service() {
         }
         runCatching {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+        }.onFailure {
+            stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -60,6 +64,13 @@ class ObdSessionService : Service() {
         private const val EXTRA_LABEL = "session_label"
 
         fun start(context: Context, label: String) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val hasBtConnect = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasBtConnect) return
+            }
             runCatching {
                 val intent = Intent(context, ObdSessionService::class.java).apply {
                     putExtra(EXTRA_LABEL, label)
