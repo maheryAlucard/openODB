@@ -13,8 +13,8 @@ pub enum SimScenario {
 }
 
 const SUPPORTED_MODE01_PIDS: &[u8] = &[
-    0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x20, 0x2F, 0x33, 0x40,
-    0x42,
+    0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x1F, 0x20, 0x21, 0x23,
+    0x2C, 0x2F, 0x31, 0x33, 0x3C, 0x40, 0x42, 0x43, 0x46, 0x5C,
 ];
 
 #[derive(Debug, Clone)]
@@ -225,18 +225,63 @@ impl VirtualEcuTransport {
                 let a = (thr * 255.0 / 100.0).round() as u8;
                 Some(format!("11{a:02X}"))
             }
+            0x1F => {
+                // Engine run time since start (s)
+                let secs = (420u16).wrapping_add((self.tick / 4) as u16);
+                Some(format!("1F{secs:04X}"))
+            }
+            0x21 => {
+                // Distance traveled with MIL on (km)
+                let km = if self.active_dtcs.is_empty() {
+                    0u16
+                } else {
+                    42u16
+                };
+                Some(format!("21{km:04X}"))
+            }
+            0x23 => {
+                // Fuel rail gauge pressure (kPa) = raw * 10
+                let raw = (350.0 + 25.0 * wave).round().clamp(0.0, 6553.0) as u16;
+                Some(format!("23{raw:04X}"))
+            }
+            0x2C => {
+                // Commanded EGR (%)
+                let egr = (18.0 + 8.0 * wave).clamp(0.0, 100.0);
+                let a = (egr * 255.0 / 100.0).round() as u8;
+                Some(format!("2C{a:02X}"))
+            }
             0x2F => {
                 // Fuel level %
                 let fuel = 62.0_f64;
                 let a = (fuel * 255.0 / 100.0).round() as u8;
                 Some(format!("2F{a:02X}"))
             }
-            0x33 => Some("3365".to_string()), // 101 kPa
+            0x31 => Some("3104D2".to_string()), // 1234 km since codes cleared
+            0x33 => Some("3365".to_string()),   // 101 kPa
+            0x3C => {
+                // Catalyst temp B1S1 (°C) = raw / 10 - 40
+                let c = (480.0 + 40.0 * wave).clamp(-40.0, 6513.5);
+                let raw = ((c + 40.0) * 10.0).round() as u16;
+                Some(format!("3C{raw:04X}"))
+            }
             0x42 => {
                 // Control module voltage V
                 let v = (self.voltage_v + 0.15 * wave).clamp(0.0, 65.535);
                 let raw = (v * 1000.0).round() as u16;
                 Some(format!("42{raw:04X}"))
+            }
+            0x43 => {
+                // Absolute load %
+                let load = (45.0 + 18.0 * wave).clamp(0.0, 25700.0);
+                let raw = (load * 255.0 / 100.0).round() as u16;
+                Some(format!("43{raw:04X}"))
+            }
+            0x46 => Some("463E".to_string()), // 22 °C ambient
+            0x5C => {
+                // Engine oil temp °C
+                let c = (self.coolant_base_c + 6.0 + 2.0 * wave).clamp(-40.0, 215.0);
+                let a = (c + 40.0).round() as u8;
+                Some(format!("5C{a:02X}"))
             }
             _ => None,
         }
@@ -269,6 +314,31 @@ impl VirtualEcuTransport {
             _ => "NO DATA\r>".to_string(),
         }
     }
+
+    fn handle_mode06(&self, cmd: &str) -> String {
+        let mid = &cmd[2..4];
+        let misfire = matches!(self.scenario, SimScenario::Cylinder1Misfire);
+        let record = |m: u8, tid: u8, uas: u8, val: u16, min: u16, max: u16| {
+            format!("46{m:02X}{tid:02X}{uas:02X}{val:04X}{min:04X}{max:04X}\r>")
+        };
+        match mid {
+            // O2 Sensor Bank 1 Sensor 1
+            "01" => record(0x01, 0x01, 0x0A, 480, 150, 850),
+            // Catalyst Monitor Bank 1 (failing margin in misfire scenario)
+            "21" => {
+                let val = if misfire { 280 } else { 780 };
+                record(0x21, 0x80, 0x0A, val, 400, 1000)
+            }
+            // Misfire Cylinder 1 EWMA / Current Drive Cycle
+            "A2" => {
+                let val = if misfire { 42 } else { 0 };
+                record(0xA2, 0x0B, 0x24, val, 0, 10)
+            }
+            // Misfire Cylinder 2
+            "A3" => record(0xA3, 0x0B, 0x24, 0, 0, 10),
+            _ => "NO DATA\r>".to_string(),
+        }
+    }
 }
 
 impl Transport for VirtualEcuTransport {
@@ -297,6 +367,7 @@ impl Transport for VirtualEcuTransport {
                 Ok(format!("{hex}\r>"))
             }
             c if c.starts_with("02") && c.len() == 6 => Ok(self.handle_mode02(c)),
+            c if c.starts_with("06") && c.len() == 4 => Ok(self.handle_mode06(c)),
             c if c.starts_with("01") && c.len() >= 4 => {
                 let bytes =
                     parse_hex_bytes(&c[2..]).map_err(|e| TransportError::Io(e.to_string()))?;
@@ -388,5 +459,24 @@ mod tests {
         assert!(!readiness.mil_on);
         assert_eq!(readiness.dtc_count, 0);
         assert_eq!(readiness.ready_count(), readiness.supported_count());
+    }
+
+    #[test]
+    fn simulator_mode06_reports_misfire_and_healthy_limits() {
+        use obd_protocol::decode_mode06_results;
+
+        let mut misfire_ecu = VirtualEcuTransport::with_scenario(SimScenario::Cylinder1Misfire);
+        let cyl1_raw = misfire_ecu.send_command("06A2").unwrap();
+        let cyl1_payload = parse_hex_bytes(&normalize_response_lines(&cyl1_raw)[0]).unwrap();
+        let cyl1 = decode_mode06_results(&cyl1_payload).unwrap();
+        assert_eq!(cyl1.len(), 1);
+        assert!(!cyl1[0].passed);
+        assert_eq!(cyl1[0].mid, 0xA2);
+
+        let mut healthy_ecu = VirtualEcuTransport::with_scenario(SimScenario::HealthyCruise);
+        let healthy_raw = healthy_ecu.send_command("06A2").unwrap();
+        let healthy_payload = parse_hex_bytes(&normalize_response_lines(&healthy_raw)[0]).unwrap();
+        let healthy = decode_mode06_results(&healthy_payload).unwrap();
+        assert!(healthy[0].passed);
     }
 }

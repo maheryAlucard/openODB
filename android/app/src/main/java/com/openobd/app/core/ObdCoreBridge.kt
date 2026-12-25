@@ -15,6 +15,7 @@ import com.openobd.app.model.DtcUi
 import com.openobd.app.model.FreezeFrameUi
 import com.openobd.app.model.GuidedCheckUi
 import com.openobd.app.model.LiveSensorUi
+import com.openobd.app.model.Mode06TestUi
 import com.openobd.app.model.PairedDeviceUi
 import com.openobd.app.model.ReadinessUi
 import com.openobd.app.model.RecordedRow
@@ -40,6 +41,7 @@ import uniffi.obd_ffi.FfiDtcSeverity
 import uniffi.obd_ffi.FfiDtcStatus
 import uniffi.obd_ffi.FfiException
 import uniffi.obd_ffi.FfiFreezeFrame
+import uniffi.obd_ffi.FfiMode06Test
 import uniffi.obd_ffi.FfiPollPriority
 import uniffi.obd_ffi.FfiReadinessStatus
 import uniffi.obd_ffi.FfiSearchKind
@@ -77,6 +79,9 @@ class ObdCoreBridge(private val appContext: Context? = null) {
 
     private val _freezeFrame = MutableStateFlow<FreezeFrameUi?>(null)
     val freezeFrame: StateFlow<FreezeFrameUi?> = _freezeFrame.asStateFlow()
+
+    private val _mode06Tests = MutableStateFlow<List<Mode06TestUi>>(emptyList())
+    val mode06Tests: StateFlow<List<Mode06TestUi>> = _mode06Tests.asStateFlow()
 
     private val _readiness = MutableStateFlow<ReadinessUi?>(null)
     val readiness: StateFlow<ReadinessUi?> = _readiness.asStateFlow()
@@ -284,6 +289,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
 
         _dtcs.value = runCatching { engine.scanDtcs().map { it.toUi() } }.getOrDefault(emptyList())
         _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
+        _mode06Tests.value = runCatching { engine.readMode06Tests().map { it.toUi() } }.getOrDefault(emptyList())
         _connectionStatus.value = targetStatus
         startPollingLoop()
     }
@@ -417,6 +423,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
             activeExternalTransport = null
             _readiness.value = null
             _freezeFrame.value = null
+            _mode06Tests.value = emptyList()
             _supportedPidCount.value = 0
             _activeTransportName.value = "Not connected"
             _connectionStatus.value = ConnectionStatus.DISCONNECTED
@@ -492,6 +499,17 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         coolantTempC = coolantTempC,
         rpm = rpm,
         speedKmh = speedKmh,
+    )
+
+    private fun FfiMode06Test.toUi(): Mode06TestUi = Mode06TestUi(
+        mid = mid.toInt() and 0xFF,
+        tid = tid.toInt() and 0xFF,
+        monitorName = monitorName,
+        testName = testName,
+        value = value.toInt() and 0xFFFF,
+        min = min.toInt() and 0xFFFF,
+        max = max.toInt() and 0xFFFF,
+        passed = passed,
     )
 
     private fun FfiDtcReport.toUi(): DtcUi = DtcUi(

@@ -6,15 +6,18 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use obd_catalog::{all_guided_checks, find_dtc, find_pid, DtcSeverity};
+use obd_catalog::{
+    all_guided_checks, describe_dtc_fallback, find_dtc, find_generic_dtc_title, find_pid,
+    DtcSeverity,
+};
 use obd_elm327::{Elm327Driver, ElmError, ElmState, MAX_MODE01_BATCH_SIZE};
 use obd_engine::{
     AdaptiveScheduler, PollPriority, Sample, TelemetryRingBuffer, Transport, TransportError,
 };
 use obd_protocol::{
-    decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_readiness_status,
-    decode_supported_pids, decode_vin, extract_iso_tp_payload, DtcStatus, PidValue,
-    ReadinessStatus,
+    decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_mode06_results,
+    decode_readiness_status, decode_supported_pids, decode_vin, extract_iso_tp_payload, DtcStatus,
+    PidValue, ReadinessStatus,
 };
 use obd_search::{SearchHit, SearchKind, SmartFinder};
 use obd_sim::{SimScenario, VirtualEcuTransport};
@@ -50,6 +53,18 @@ pub struct FreezeFrameSnapshot {
     pub coolant_temp_c: Option<f64>,
     pub rpm: Option<f64>,
     pub speed_kmh: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mode06TestReport {
+    pub mid: u8,
+    pub tid: u8,
+    pub monitor_name: String,
+    pub test_name: String,
+    pub value: u16,
+    pub min: u16,
+    pub max: u16,
+    pub passed: bool,
 }
 
 pub struct OpenObdCore {
@@ -371,13 +386,24 @@ impl OpenObdCore {
                         severity: spec.severity,
                         related_pids: spec.related_pids.to_vec(),
                     });
-                } else {
+                } else if let Some(generic_title) = find_generic_dtc_title(&dtc.code) {
+                    let (_, fallback_explanation) = describe_dtc_fallback(&dtc.code);
                     reports.push(DtcReport {
                         code: dtc.code,
                         status: dtc.status,
-                        title: "Manufacturer or Unlisted Fault Code".to_string(),
-                        plain_explanation: "No plain-language entry in the offline catalog yet."
-                            .to_string(),
+                        title: generic_title.to_string(),
+                        plain_explanation: fallback_explanation,
+                        likely_causes: Vec::new(),
+                        severity: DtcSeverity::Warning,
+                        related_pids: Vec::new(),
+                    });
+                } else {
+                    let (title, explanation) = describe_dtc_fallback(&dtc.code);
+                    reports.push(DtcReport {
+                        code: dtc.code,
+                        status: dtc.status,
+                        title,
+                        plain_explanation: explanation,
                         likely_causes: Vec::new(),
                         severity: DtcSeverity::Warning,
                         related_pids: Vec::new(),
@@ -386,6 +412,48 @@ impl OpenObdCore {
             }
         }
         Ok(reports)
+    }
+
+    /// Queries key CAN Mode `06` on-board monitoring MIDs (`0x01`, `0x21`, `0xA2`, `0xA3`),
+    /// returning decoded pass/fail test results with human-readable names.
+    pub fn read_mode06_tests(&mut self) -> Result<Vec<Mode06TestReport>, String> {
+        let mids: [u8; 4] = [0x01, 0x21, 0xA2, 0xA3];
+        let mut out = Vec::new();
+        for mid in mids {
+            let cmd = format!("06{mid:02X}");
+            let raw = self
+                .transport
+                .as_mut()
+                .ok_or_else(|| "not connected".to_string())?
+                .send_command(&cmd)
+                .map_err(|e| e.to_string())?;
+            let lines = match self.driver.parse_response(&raw) {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            let payload = match extract_iso_tp_payload(&lines) {
+                Ok(p) => p,
+                Err(_) => continue,
+            };
+            let results = match decode_mode06_results(&payload) {
+                Ok(r) => r,
+                Err(_) => continue,
+            };
+            for r in results {
+                let (monitor_name, test_name) = describe_mode06_test(r.mid, r.tid);
+                out.push(Mode06TestReport {
+                    mid: r.mid,
+                    tid: r.tid,
+                    monitor_name: monitor_name.to_string(),
+                    test_name: test_name.to_string(),
+                    value: r.value,
+                    min: r.min,
+                    max: r.max,
+                    passed: r.passed,
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// Sends Mode 04 to clear active and pending DTCs and reset readiness monitors.
@@ -614,6 +682,36 @@ pub struct FfiFreezeFrame {
     pub coolant_temp_c: Option<f64>,
     pub rpm: Option<f64>,
     pub speed_kmh: Option<f64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiMode06Test {
+    pub mid: u8,
+    pub tid: u8,
+    pub monitor_name: String,
+    pub test_name: String,
+    pub value: u16,
+    pub min: u16,
+    pub max: u16,
+    pub passed: bool,
+}
+
+fn describe_mode06_test(mid: u8, tid: u8) -> (&'static str, &'static str) {
+    let monitor = match mid {
+        0x01 => "O2 Sensor Monitor (B1S1)",
+        0x21 => "Catalyst Monitor (Bank 1)",
+        0xA2 => "Misfire Cylinder 1",
+        0xA3 => "Misfire Cylinder 2",
+        _ => "On-Board Monitor",
+    };
+    let test = match tid {
+        0x01 => "Rich-to-Lean Threshold",
+        0x0B => "EWMA Misfire Count",
+        0x0C => "Current Drive Cycle Misfire",
+        0x80 => "Manufacturer Conversion Margin",
+        _ => "Test Value",
+    };
+    (monitor, test)
 }
 
 /// Callback interface implemented by Android (Kotlin) / iOS (Swift) transports.
@@ -846,6 +944,30 @@ impl ObdEngineHandle {
             })
             .map_err(FfiError::from)
     }
+
+    pub fn read_mode06_tests(&self) -> Result<Vec<FfiMode06Test>, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.read_mode06_tests()
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|r| FfiMode06Test {
+                        mid: r.mid,
+                        tid: r.tid,
+                        monitor_name: r.monitor_name,
+                        test_name: r.test_name,
+                        value: r.value,
+                        min: r.min,
+                        max: r.max,
+                        passed: r.passed,
+                    })
+                    .collect()
+            })
+            .map_err(FfiError::from)
+    }
 }
 
 #[cfg(test)]
@@ -1023,5 +1145,36 @@ mod tests {
         assert_eq!(handle.state(), FfiElmState::Ready);
         let readiness = handle.read_readiness().unwrap();
         assert!(!readiness.mil_on);
+    }
+
+    #[test]
+    fn ffi_reads_mode06_tests_for_misfire_and_healthy_scenarios() {
+        let handle = ObdEngineHandle::new();
+        handle
+            .connect_simulator_scenario(FfiSimScenario::Cylinder1Misfire)
+            .unwrap();
+        let misfire_tests = handle.read_mode06_tests().unwrap();
+        assert_eq!(misfire_tests.len(), 4);
+        assert!(misfire_tests.iter().any(|t| t.mid == 0xA2 && !t.passed));
+        assert!(misfire_tests.iter().any(|t| t.mid == 0x21 && !t.passed));
+
+        handle
+            .connect_simulator_scenario(FfiSimScenario::HealthyCruise)
+            .unwrap();
+        let healthy_tests = handle.read_mode06_tests().unwrap();
+        assert_eq!(healthy_tests.len(), 4);
+        assert!(healthy_tests.iter().all(|t| t.passed));
+    }
+
+    #[test]
+    fn every_catalog_pid_has_protocol_decoder_length() {
+        for spec in obd_catalog::all_pids() {
+            assert!(
+                obd_protocol::mode01_data_len(spec.code).is_some(),
+                "Catalog PID 0x{:02X} ({}) is missing from obd_protocol::mode01_data_len",
+                spec.code,
+                spec.short_name
+            );
+        }
     }
 }

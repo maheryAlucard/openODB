@@ -769,6 +769,8 @@ internal open class UniffiVTableCallbackInterfaceFfiTransport(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -814,6 +816,8 @@ internal interface UniffiLib : Library {
     fun uniffi_obd_ffi_fn_method_obdenginehandle_poll_once(`ptr`: Pointer,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_read_freeze_frame(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_read_mode06_tests(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_read_readiness(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -961,6 +965,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_read_freeze_frame(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_read_mode06_tests(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_read_readiness(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_scan_dtcs(
@@ -1022,6 +1028,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_read_freeze_frame() != 46755.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_read_mode06_tests() != 53051.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_read_readiness() != 36638.toShort()) {
@@ -1115,6 +1124,29 @@ public object FfiConverterUByte: FfiConverter<UByte, Byte> {
 
     override fun write(value: UByte, buf: ByteBuffer) {
         buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
     }
 }
 
@@ -1473,6 +1505,8 @@ public interface ObdEngineHandleInterface {
     
     fun `readFreezeFrame`(): FfiFreezeFrame?
     
+    fun `readMode06Tests`(): List<FfiMode06Test>
+    
     fun `readReadiness`(): FfiReadinessStatus
     
     fun `scanDtcs`(): List<FfiDtcReport>
@@ -1697,6 +1731,19 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     callWithPointer {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_read_freeze_frame(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `readMode06Tests`(): List<FfiMode06Test> {
+            return FfiConverterSequenceTypeFfiMode06Test.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_read_mode06_tests(
         it, _status)
 }
     }
@@ -1993,6 +2040,62 @@ public object FfiConverterTypeFfiLiveReading: FfiConverterRustBuffer<FfiLiveRead
             FfiConverterDouble.write(value.`value`, buf)
             FfiConverterString.write(value.`unit`, buf)
             FfiConverterULong.write(value.`timestampMs`, buf)
+    }
+}
+
+
+
+data class FfiMode06Test (
+    var `mid`: kotlin.UByte, 
+    var `tid`: kotlin.UByte, 
+    var `monitorName`: kotlin.String, 
+    var `testName`: kotlin.String, 
+    var `value`: kotlin.UShort, 
+    var `min`: kotlin.UShort, 
+    var `max`: kotlin.UShort, 
+    var `passed`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMode06Test: FfiConverterRustBuffer<FfiMode06Test> {
+    override fun read(buf: ByteBuffer): FfiMode06Test {
+        return FfiMode06Test(
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMode06Test) = (
+            FfiConverterUByte.allocationSize(value.`mid`) +
+            FfiConverterUByte.allocationSize(value.`tid`) +
+            FfiConverterString.allocationSize(value.`monitorName`) +
+            FfiConverterString.allocationSize(value.`testName`) +
+            FfiConverterUShort.allocationSize(value.`value`) +
+            FfiConverterUShort.allocationSize(value.`min`) +
+            FfiConverterUShort.allocationSize(value.`max`) +
+            FfiConverterBoolean.allocationSize(value.`passed`)
+    )
+
+    override fun write(value: FfiMode06Test, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`mid`, buf)
+            FfiConverterUByte.write(value.`tid`, buf)
+            FfiConverterString.write(value.`monitorName`, buf)
+            FfiConverterString.write(value.`testName`, buf)
+            FfiConverterUShort.write(value.`value`, buf)
+            FfiConverterUShort.write(value.`min`, buf)
+            FfiConverterUShort.write(value.`max`, buf)
+            FfiConverterBoolean.write(value.`passed`, buf)
     }
 }
 
@@ -2674,6 +2777,34 @@ public object FfiConverterSequenceTypeFfiLiveReading: FfiConverterRustBuffer<Lis
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiLiveReading.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiMode06Test: FfiConverterRustBuffer<List<FfiMode06Test>> {
+    override fun read(buf: ByteBuffer): List<FfiMode06Test> {
+        val len = buf.getInt()
+        return List<FfiMode06Test>(len) {
+            FfiConverterTypeFfiMode06Test.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiMode06Test>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiMode06Test.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiMode06Test>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiMode06Test.write(it, buf)
         }
     }
 }

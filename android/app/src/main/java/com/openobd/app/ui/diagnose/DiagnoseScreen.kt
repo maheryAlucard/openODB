@@ -44,6 +44,7 @@ fun DiagnoseScreen(
 ) {
     val dtcs by bridge.dtcs.collectAsState()
     val freezeFrame by bridge.freezeFrame.collectAsState()
+    val mode06Tests by bridge.mode06Tests.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
 
     if (confirmClear) {
@@ -188,6 +189,77 @@ fun DiagnoseScreen(
                         if (dtc.relatedPids.isNotEmpty()) {
                             TextButton(onClick = onOpenLive) {
                                 Text("Monitor Related Live Sensors →")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (mode06Tests.isNotEmpty()) {
+                item(key = "mode06_monitoring") {
+                    val failCount = mode06Tests.count { !it.passed }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "On-Board Monitoring (Mode 06)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                AssistChip(
+                                    onClick = {},
+                                    label = {
+                                        Text(
+                                            if (failCount == 0) {
+                                                "All ${mode06Tests.size} Pass"
+                                            } else {
+                                                "$failCount Failed"
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                            mode06Tests.forEach { t ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = t.monitorName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            text = "${t.testName} · ${t.value} (limits ${t.min}–${t.max})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(
+                                        text = if (t.passed) "PASS" else "FAIL",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (t.passed) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

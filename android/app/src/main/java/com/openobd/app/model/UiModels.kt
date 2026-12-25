@@ -66,6 +66,17 @@ data class FreezeFrameUi(
     val speedKmh: Double?,
 )
 
+data class Mode06TestUi(
+    val mid: Int,
+    val tid: Int,
+    val monitorName: String,
+    val testName: String,
+    val value: Int,
+    val min: Int,
+    val max: Int,
+    val passed: Boolean,
+)
+
 data class VehicleProfileUi(
     val vin: String,
     val label: String,
