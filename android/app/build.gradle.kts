@@ -59,6 +59,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation("net.java.dev.jna:jna:5.15.0@aar")
+    implementation("com.github.mik3y:usb-serial-for-android:3.9.0")
 
     debugImplementation(libs.androidx.ui.tooling)
 }
