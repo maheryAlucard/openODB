@@ -84,8 +84,8 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Optional GPS speed/altitude/route correlation with explicit opt-in permission (`GpsTelemetryTracker`)
 
 ## Phase 7: Performance Benchmarks, Field Testing & Release Hardening
-- [ ] Add Criterion benchmarks in Rust for frame parsing, batch decoding, ring buffer throughput, and `SmartFinder` latency (< 1 ms target)
+- [x] Add Criterion benchmarks in Rust for frame parsing, batch decoding, ring buffer throughput, and `SmartFinder` latency (< 1 ms target)
 - [ ] Profile Android Compose recompositions (Macrobenchmark / Layout Inspector) to hold steady 60/120fps charts
 - [ ] Field test matrix across physical adapters (genuine OBDLink/STN, cheap ELM327 v1.5 BT, BLE 4.0 dongle, CH340 USB, Wi-Fi clone)
 - [ ] Field test matrix across vehicle protocols (CAN 11-bit 500k, CAN 29-bit, ISO 9141-2, KWP2000)
-- [ ] Add ProGuard/R8 release rules, signing setup, crash-free offline diagnostics, and F-Droid / Play Store release checklist
+- [x] Add ProGuard/R8 release rules, signing setup, crash-free offline diagnostics, and F-Droid / Play Store release checklist (`RELEASE_CHECKLIST.md`)
