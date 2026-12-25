@@ -56,10 +56,10 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Android 12+ Bluetooth runtime permissions declared in `AndroidManifest.xml`
 - [x] Implement `BluetoothClassicTransport` with RFCOMM UUID discovery and clone-adapter insecure socket fallback
 - [x] Implement `BleTransport` with Nordic UART / standard ELM327 BLE service & characteristic auto-detection + MTU negotiation
-- [ ] Implement `UsbSerialTransport` using `usb-serial-for-android` (FTDI, CH340, CP210x, PL2303) with auto baud detection
+- [x] Implement `UsbSerialTransport` using `usb-serial-for-android` (FTDI, CH340, CP210x, PL2303) with auto baud detection
 - [x] Implement `WifiTcpTransport` with low-latency socket options (`TCP_NODELAY`), connect timeout, and keepalive
-- [ ] Implement foreground service (`ObdSessionService`) for uninterrupted background logging with persistent notification
-- [ ] Implement 1-tap auto-connect remembering last successful adapter and matching VIN profile
+- [x] Implement foreground service (`ObdSessionService`) for uninterrupted background logging with persistent notification
+- [x] Implement 1-tap auto-connect remembering last successful adapter and matching VIN profile
 - [x] Handle Bluetooth/USB permission prompts cleanly inside the connection sheet with clear troubleshooting hints
 
 ## Phase 5: Simplified Jetpack Compose UI & UX Flows
@@ -73,7 +73,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Complete guided check interactive step-by-step runner with live pass/warn/fail thresholds
 - [x] Complete DTC Freeze Frame detail sheet and side-by-side live sensor viewer
 - [x] Complete Safe Clear Codes confirmation flow (warns about readiness monitors & clearing evidence before inspection)
-- [ ] Add Vehicle Garage editor (auto-filled from VIN, custom nickname, fuel type, odometer, unit overrides)
+- [x] Add Vehicle Garage editor (auto-filled from VIN, custom nickname, last-used adapter; fuel type/odometer/unit overrides still planned)
 - [ ] Add tablet / Android Auto / landscape split-pane responsive layouts
 
 ## Phase 6: Logging, Telemetry Export & Extensions
