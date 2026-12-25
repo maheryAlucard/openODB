@@ -10,10 +10,14 @@ use obd_catalog::{
     all_guided_checks, describe_dtc_fallback, find_dtc, find_generic_dtc_title, find_pid,
     DtcSeverity,
 };
-use obd_elm327::{Elm327Driver, ElmError, ElmState, MAX_MODE01_BATCH_SIZE};
+use obd_elm327::{
+    qualify_adapter_for_flashing, Elm327Driver, ElmError, ElmState, TransportMedium,
+    MAX_MODE01_BATCH_SIZE,
+};
 use obd_engine::{
-    all_tuner_profiles, apply_tuner_profile, export_tuner_csv, AccelMetric, AccelRunResult,
-    AdaptiveScheduler, DynoPoint, DynoPullSummary, PerformanceTracker, PollPriority, Sample,
+    all_tuner_profiles, apply_tuner_profile, evaluate_flash_preflight, export_tuner_csv,
+    AccelMetric, AccelRunResult, AdaptiveScheduler, DynoPoint, DynoPullSummary,
+    FlashPreflightInput, FlashPreflightReport, PerformanceTracker, PollPriority, Sample,
     TelemetryRingBuffer, Transport, TransportError, TunerLogProfile, TunerProfileId,
     VehicleDynamics, VirtualDyno,
 };
@@ -125,6 +129,7 @@ pub struct OpenObdCore {
     history: HashMap<u8, TelemetryRingBuffer>,
     performance: PerformanceTracker,
     dyno: VirtualDyno,
+    adapter_banner: String,
     transport: Option<Box<dyn Transport>>,
     ring_capacity: usize,
 }
@@ -144,6 +149,7 @@ impl OpenObdCore {
             history: HashMap::new(),
             performance: PerformanceTracker::new(),
             dyno: VirtualDyno::new(VehicleDynamics::default()),
+            adapter_banner: String::new(),
             transport: None,
             ring_capacity: DEFAULT_RING_CAPACITY,
         }
@@ -168,11 +174,16 @@ impl OpenObdCore {
             .as_mut()
             .ok_or_else(|| "transport missing".to_string())?;
 
+        self.adapter_banner.clear();
         for cmd in self.driver.init_sequence() {
-            let _ = t.send_command(cmd).map_err(|e| {
+            let resp = t.send_command(cmd).map_err(|e| {
                 self.driver.set_state(ElmState::Error);
                 e.to_string()
             })?;
+            if *cmd == "ATZ" {
+                self.adapter_banner = resp.replace('>', "").trim().to_string();
+            }
+            self.driver.detect_stn_from_response(&resp);
         }
         self.driver.set_state(ElmState::Ready);
 
@@ -183,7 +194,33 @@ impl OpenObdCore {
 
     pub fn disconnect(&mut self) {
         self.transport = None;
+        self.adapter_banner.clear();
         self.driver.set_state(ElmState::Disconnected);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_flash_preflight(
+        &self,
+        medium: TransportMedium,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+        vehicle_speed_kmh: f64,
+        link_latency_ms: u32,
+        link_error_count: u32,
+        user_acknowledged: bool,
+    ) -> FlashPreflightReport {
+        let qual =
+            qualify_adapter_for_flashing(&self.adapter_banner, medium, self.driver.capabilities());
+        evaluate_flash_preflight(&FlashPreflightInput {
+            adapter_qualified: qual.qualified_for_flashing,
+            adapter_reason: qual.reason,
+            battery_voltage_v,
+            engine_rpm,
+            vehicle_speed_kmh,
+            link_latency_ms,
+            link_error_count,
+            user_acknowledged,
+        })
     }
 
     pub fn state(&self) -> ElmState {
@@ -1149,6 +1186,44 @@ pub struct FfiServiceRoutineOutcome {
     pub rpm: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiTransportMedium {
+    UsbWired,
+    EthernetDoip,
+    BluetoothClassic,
+    Ble,
+    WifiTcp,
+    Simulator,
+}
+
+impl From<FfiTransportMedium> for TransportMedium {
+    fn from(m: FfiTransportMedium) -> Self {
+        match m {
+            FfiTransportMedium::UsbWired => TransportMedium::UsbWired,
+            FfiTransportMedium::EthernetDoip => TransportMedium::EthernetDoip,
+            FfiTransportMedium::BluetoothClassic => TransportMedium::BluetoothClassic,
+            FfiTransportMedium::Ble => TransportMedium::Ble,
+            FfiTransportMedium::WifiTcp => TransportMedium::WifiTcp,
+            FfiTransportMedium::Simulator => TransportMedium::Simulator,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPreflightCheckItem {
+    pub id: String,
+    pub label: String,
+    pub passed: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiFlashPreflightReport {
+    pub can_proceed: bool,
+    pub checks: Vec<FfiPreflightCheckItem>,
+    pub blocking_reasons: Vec<String>,
+}
+
 impl From<TunerLogProfile> for FfiTunerLogProfile {
     fn from(p: TunerLogProfile) -> Self {
         Self {
@@ -1546,6 +1621,43 @@ impl ObdEngineHandle {
             rpm: out.rpm,
         })
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_flash_preflight(
+        &self,
+        medium: FfiTransportMedium,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+        vehicle_speed_kmh: f64,
+        link_latency_ms: u32,
+        link_error_count: u32,
+        user_acknowledged: bool,
+    ) -> FfiFlashPreflightReport {
+        let core = self.inner.lock().expect("engine mutex poisoned");
+        let report = core.evaluate_flash_preflight(
+            medium.into(),
+            battery_voltage_v,
+            engine_rpm,
+            vehicle_speed_kmh,
+            link_latency_ms,
+            link_error_count,
+            user_acknowledged,
+        );
+        FfiFlashPreflightReport {
+            can_proceed: report.can_proceed,
+            checks: report
+                .checks
+                .into_iter()
+                .map(|c| FfiPreflightCheckItem {
+                    id: c.id.to_string(),
+                    label: c.label.to_string(),
+                    passed: c.passed,
+                    detail: c.detail,
+                })
+                .collect(),
+            blocking_reasons: report.blocking_reasons,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1878,5 +1990,47 @@ mod tests {
             .unwrap();
         assert!(ok.succeeded);
         assert_eq!(ok.routine_id, 0x0203);
+    }
+
+    #[test]
+    fn ffi_flash_preflight_blocks_wireless_and_low_voltage_and_passes_when_safe() {
+        let handle = ObdEngineHandle::new();
+        handle
+            .connect_simulator_scenario(FfiSimScenario::HealthyCruise)
+            .unwrap();
+
+        let wireless = handle.evaluate_flash_preflight(
+            FfiTransportMedium::BluetoothClassic,
+            13.2,
+            0.0,
+            0.0,
+            10,
+            0,
+            true,
+        );
+        assert!(!wireless.can_proceed);
+
+        let low_v = handle.evaluate_flash_preflight(
+            FfiTransportMedium::Simulator,
+            12.0,
+            0.0,
+            0.0,
+            10,
+            0,
+            true,
+        );
+        assert!(!low_v.can_proceed);
+
+        let ok = handle.evaluate_flash_preflight(
+            FfiTransportMedium::Simulator,
+            13.2,
+            0.0,
+            0.0,
+            10,
+            0,
+            true,
+        );
+        assert!(ok.can_proceed);
+        assert_eq!(ok.checks.len(), 6);
     }
 }

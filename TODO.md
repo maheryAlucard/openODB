@@ -116,7 +116,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
   - Add guarded service & adaptation routines (battery >= 12.2 V + ignition-on/engine-off checks): throttle body adaptation, service interval reset, BMS battery registration, and safe DID coding toggles
 
 ## Phase 10: ECU Flasher Architecture & Safety Guardrails (Platform-Specific Stage 1 / Stage 2)
-- [ ] **Step 10.1 — Hardware Qualification & Pre-Flash Safety Interlocks**:
+- [x] **Step 10.1 — Hardware Qualification & Pre-Flash Safety Interlocks**:
   - Add adapter qualification in `obd-elm327` / Android transports: block flashing on cheap/clone ELM327 BT dongles; require verified wired/high-buffer hardware (OBDLink EX / STN21xx / USB J2534 / DoIP-ENET)
   - Add `FlashPreflightCheck` interlocks enforcing battery voltage >= 12.5 V, RPM == 0, speed == 0, link stability test, and explicit user acknowledgment
 - [ ] **Step 10.2 — UDS Flash Transfer State Machine & Backup Engine (`obd-protocol` + `obd-engine`)**:

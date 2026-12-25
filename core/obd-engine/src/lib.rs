@@ -2,6 +2,7 @@
 //! performance timers, virtual dyno, CSV replay transport, and fixed-capacity ring buffers with LTTB downsampling.
 
 pub mod export;
+pub mod flash_safety;
 pub mod performance;
 pub mod reconnect;
 pub mod replay;
@@ -11,6 +12,10 @@ pub mod signal;
 pub mod transport;
 
 pub use export::{export_tuner_csv, tuner_csv_header_for_pid};
+pub use flash_safety::{
+    evaluate_flash_preflight, FlashPreflightInput, FlashPreflightReport, PreflightCheckItem,
+    MAX_FLASH_LATENCY_MS, MAX_FLASH_RPM, MAX_FLASH_SPEED_KMH, MIN_FLASH_VOLTAGE_V,
+};
 pub use performance::{
     all_tuner_profiles, apply_tuner_profile, tuner_profile, AccelMetric, AccelRunResult, DynoPoint,
     DynoPullSummary, PerformanceTracker, TunerLogProfile, TunerProfileId, VehicleDynamics,

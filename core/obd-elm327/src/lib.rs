@@ -9,4 +9,7 @@ pub use commands::{
     AT_VOLTAGE, MAX_MODE01_BATCH_SIZE, ST_BAUD_RATE_115200, ST_EXTENDED_TIMEOUT, ST_IDENTIFY,
     ST_PROTOCOL_TX,
 };
-pub use state_machine::{Elm327Driver, ElmCapabilities, ElmError, ElmState};
+pub use state_machine::{
+    qualify_adapter_for_flashing, AdapterQualification, Elm327Driver, ElmCapabilities, ElmError,
+    ElmState, FlashAdapterTier, TransportMedium,
+};

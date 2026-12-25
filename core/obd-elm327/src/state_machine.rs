@@ -16,6 +16,91 @@ pub enum ElmState {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportMedium {
+    UsbWired,
+    EthernetDoip,
+    BluetoothClassic,
+    Ble,
+    WifiTcp,
+    Simulator,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlashAdapterTier {
+    QualifiedWired,
+    QualifiedSimulator,
+    BlockedCloneOrWireless,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdapterQualification {
+    pub qualified_for_flashing: bool,
+    pub tier: FlashAdapterTier,
+    pub adapter_banner: String,
+    pub reason: String,
+}
+
+const QUALIFIED_WIRE_KEYWORDS: &[&str] = &[
+    "STN21", "STN11", "OBDLINK", "J2534", "OPENPORT", "TACTRIX", "DOIP", "ENET", "CANABLE",
+];
+
+/// Evaluates whether the connected adapter is safe and reliable enough for ECU flashing.
+///
+/// Wireless adapters (BT Classic, BLE, Wi-Fi) and unverified/clone ELM327 dongles are
+/// unconditionally blocked to avoid bricking ECUs on dropped frames.
+pub fn qualify_adapter_for_flashing(
+    banner: &str,
+    medium: TransportMedium,
+    capabilities: ElmCapabilities,
+) -> AdapterQualification {
+    let trimmed = banner.trim().to_string();
+    let upper = trimmed.to_ascii_uppercase();
+
+    match medium {
+        TransportMedium::Simulator => AdapterQualification {
+            qualified_for_flashing: true,
+            tier: FlashAdapterTier::QualifiedSimulator,
+            adapter_banner: trimmed,
+            reason: "Virtual ECU simulator qualified for dry-run flash testing.".to_string(),
+        },
+        TransportMedium::BluetoothClassic | TransportMedium::Ble | TransportMedium::WifiTcp => {
+            AdapterQualification {
+                qualified_for_flashing: false,
+                tier: FlashAdapterTier::BlockedCloneOrWireless,
+                adapter_banner: trimmed,
+                reason: "Wireless adapters (Bluetooth/BLE/Wi-Fi) are blocked for flashing. Use a verified wired USB/STN/J2534/DoIP adapter.".to_string(),
+            }
+        }
+        TransportMedium::UsbWired | TransportMedium::EthernetDoip => {
+            if !capabilities.supports_batching {
+                return AdapterQualification {
+                    qualified_for_flashing: false,
+                    tier: FlashAdapterTier::BlockedCloneOrWireless,
+                    adapter_banner: trimmed,
+                    reason: "Adapter failed CAN batching check (clone ELM327 behavior) and is blocked for flashing.".to_string(),
+                };
+            }
+            let keyword_hit = QUALIFIED_WIRE_KEYWORDS.iter().any(|k| upper.contains(k));
+            if capabilities.is_stn_adapter || keyword_hit {
+                AdapterQualification {
+                    qualified_for_flashing: true,
+                    tier: FlashAdapterTier::QualifiedWired,
+                    adapter_banner: trimmed,
+                    reason: "Verified wired high-buffer adapter qualified for flashing.".to_string(),
+                }
+            } else {
+                AdapterQualification {
+                    qualified_for_flashing: false,
+                    tier: FlashAdapterTier::BlockedCloneOrWireless,
+                    adapter_banner: trimmed,
+                    reason: "Unverified adapter firmware banner. Use a genuine OBDLink EX/STN21xx, J2534, Tactrix, CANable, or DoIP/ENET interface.".to_string(),
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ElmError {
     NoData,
@@ -227,5 +312,62 @@ mod tests {
         assert!(driver.capabilities().is_stn_adapter);
         assert_eq!(driver.stn_fast_init_sequence()[0], "STI");
         assert!(driver.stn_fast_init_sequence().contains(&"STPT200"));
+    }
+
+    #[test]
+    fn qualifies_only_verified_wired_and_simulator_adapters_for_flashing() {
+        let mut caps = ElmCapabilities::default();
+
+        // OBDLink EX over USB passes.
+        let obdlink_usb = qualify_adapter_for_flashing(
+            "STN2120 v5.6 OBDLink EX",
+            TransportMedium::UsbWired,
+            caps,
+        );
+        assert!(obdlink_usb.qualified_for_flashing);
+        assert_eq!(obdlink_usb.tier, FlashAdapterTier::QualifiedWired);
+
+        // OBDLink over BT is blocked (wireless).
+        let obdlink_bt = qualify_adapter_for_flashing(
+            "STN1170 OBDLink MX+",
+            TransportMedium::BluetoothClassic,
+            caps,
+        );
+        assert!(!obdlink_bt.qualified_for_flashing);
+        assert_eq!(obdlink_bt.tier, FlashAdapterTier::BlockedCloneOrWireless);
+
+        // Cheap ELM327 v2.1 over USB is blocked (unverified banner).
+        let cheap_usb =
+            qualify_adapter_for_flashing("ELM327 v2.1", TransportMedium::UsbWired, caps);
+        assert!(!cheap_usb.qualified_for_flashing);
+
+        // STN banner with batching disabled is blocked (clone fallback).
+        caps.supports_batching = false;
+        let clone_stn = qualify_adapter_for_flashing("STN2120", TransportMedium::UsbWired, caps);
+        assert!(!clone_stn.qualified_for_flashing);
+
+        // J2534 USB & DoIP Ethernet pass with batching enabled.
+        caps.supports_batching = true;
+        assert!(
+            qualify_adapter_for_flashing(
+                "Tactrix OpenPort 2.0 J2534",
+                TransportMedium::UsbWired,
+                caps
+            )
+            .qualified_for_flashing
+        );
+        assert!(
+            qualify_adapter_for_flashing("BMW ENET DoIP", TransportMedium::EthernetDoip, caps)
+                .qualified_for_flashing
+        );
+
+        // Simulator passes for dry-run testing.
+        let sim = qualify_adapter_for_flashing(
+            "ELM327 v2.3 (OpenOBD Virtual ECU)",
+            TransportMedium::Simulator,
+            caps,
+        );
+        assert!(sim.qualified_for_flashing);
+        assert_eq!(sim.tier, FlashAdapterTier::QualifiedSimulator);
     }
 }
