@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +76,7 @@ import com.openobd.app.core.DashboardWidgetSlot
 import com.openobd.app.core.DashboardWidgetStyle
 import com.openobd.app.core.DeviceFormFactor
 import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.core.isVehicleMoving
 import com.openobd.app.model.AlertThresholdUi
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
@@ -132,7 +135,14 @@ fun CarDashboardHomeScreen(
     var editingTarget by remember { mutableStateOf<EditTarget>(EditTarget.Slot(0)) }
 
     val sensorsByPid = sensors.associateBy { it.pid }
+    val isMoving = isVehicleMoving(sensors)
     val activeFaultCount = dtcs.count { it.group == DtcGroup.ACTIVE }
+
+    LaunchedEffect(isMoving) {
+        if (isMoving && showEditSheet) {
+            showEditSheet = false
+        }
+    }
     val milOn = readiness?.milOn == true || activeFaultCount > 0
     val isConnected = status == ConnectionStatus.CONNECTED_SIMULATOR ||
         status == ConnectionStatus.CONNECTED_ADAPTER
@@ -150,6 +160,7 @@ fun CarDashboardHomeScreen(
     }
 
     fun openEditorFor(target: EditTarget) {
+        if (isMoving) return
         editingTarget = target
         showEditSheet = true
     }
@@ -362,6 +373,7 @@ fun CarDashboardHomeScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
+            .displayCutoutPadding()
             .padding(14.dp),
     ) {
         val isUltraWide = maxWidth >= 1000.dp
@@ -494,9 +506,10 @@ fun CarDashboardHomeScreen(
                         }
                     }
 
-                    // Edit Dashboard button
+                    // Edit Dashboard button (parked only)
                     FilledTonalIconButton(
                         onClick = { showEditSheet = true },
+                        enabled = !isMoving,
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
@@ -871,12 +884,13 @@ internal fun HeroArcGaugeCard(
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = if (inDanger) BorderStroke(2.dp, warnColor) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(12.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val isShortGauge = maxHeight < 170.dp
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val diameter = min(size.width, size.height) * 0.90f
                 val strokeWidth = (diameter * 0.095f).coerceIn(10f, 26f)
@@ -956,7 +970,7 @@ internal fun HeroArcGaugeCard(
                 Text(
                     text = formatCarValue(sensor),
                     style = MaterialTheme.typography.displaySmall.copy(
-                        fontSize = 36.sp,
+                        fontSize = if (isShortGauge) 26.sp else 36.sp,
                         fontFeatureSettings = "tnum",
                     ),
                     fontWeight = FontWeight.Bold,

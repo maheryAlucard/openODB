@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.core.isVehicleMoving
 import com.openobd.app.ui.components.ActionResultBanner
 import java.util.Locale
 
@@ -44,6 +45,8 @@ fun DiagnoseScreen(
     onOpenLive: () -> Unit,
 ) {
     val dtcs by bridge.dtcs.collectAsState()
+    val sensors by bridge.sensors.collectAsState()
+    val isMoving = isVehicleMoving(sensors)
     val freezeFrame by bridge.freezeFrame.collectAsState()
     val mode06Tests by bridge.mode06Tests.collectAsState()
     val moduleScanResults by bridge.moduleScanResults.collectAsState()
@@ -56,9 +59,18 @@ fun DiagnoseScreen(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear Fault Codes?") },
             text = {
-                Text(
-                    "Clearing codes turns off the Check Engine Light and resets emissions readiness monitors. Permanent codes stay until the ECU confirms the repair."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Clearing codes turns off the Check Engine Light and resets emissions readiness monitors. Permanent codes stay until the ECU confirms the repair."
+                    )
+                    if (isMoving) {
+                        Text(
+                            text = "Vehicle is moving. Stop and park before clearing fault codes.",
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
@@ -67,6 +79,7 @@ fun DiagnoseScreen(
                         clearBanner = "Fault codes cleared. Readiness monitors have been reset."
                         confirmClear = false
                     },
+                    enabled = !isMoving,
                 ) {
                     Text("Clear Codes")
                 }

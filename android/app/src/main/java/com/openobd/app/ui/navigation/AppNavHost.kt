@@ -1,18 +1,25 @@
 package com.openobd.app.ui.navigation
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -22,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,10 +39,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.openobd.app.core.AdapterKind
 import com.openobd.app.core.CarDashboardPreferences
 import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.core.isVehicleMoving
 import com.openobd.app.core.rememberDetectedFormFactor
 import com.openobd.app.core.shouldUseCarDashboard
+import com.openobd.app.model.ConnectionStatus
+import kotlinx.coroutines.delay
 import com.openobd.app.ui.diagnose.DiagnoseScreen
 import com.openobd.app.ui.diagnostics.ConnectionDiagnosticsScreen
 import com.openobd.app.ui.finder.SmartFinderScreen
@@ -61,11 +77,53 @@ fun AppNavHost(bridge: ObdCoreBridge, dashboardPrefs: CarDashboardPreferences) {
     var showTuning by remember { mutableStateOf(false) }
     var showEcuFlash by remember { mutableStateOf(false) }
     var activeGuidedCheckId by remember { mutableStateOf<String?>(null) }
+    var showDrivingSafetyDialog by remember { mutableStateOf(false) }
+    var drivingSafetyReason by remember { mutableStateOf("") }
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val sensors by bridge.sensors.collectAsState()
+    val isMoving = isVehicleMoving(sensors)
     val carPrefs by dashboardPrefs.prefs.collectAsState()
     val detectedFormFactor = rememberDetectedFormFactor()
     val isCarDashboardActive = shouldUseCarDashboard(carPrefs.displayMode, detectedFormFactor)
     val useNavigationRail = isCarDashboardActive || LocalConfiguration.current.screenWidthDp >= 600
+    var resumeEpoch by remember { mutableStateOf(0) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeEpoch += 1
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(resumeEpoch, carPrefs.autoReconnectOnLaunch) {
+        if (!carPrefs.autoReconnectOnLaunch) return@LaunchedEffect
+        val last = bridge.lastAdapter.value ?: return@LaunchedEffect
+        val needsBtPermission = (last.kind == AdapterKind.BT_CLASSIC || last.kind == AdapterKind.BLE) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        if (needsBtPermission &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return@LaunchedEffect
+        }
+        val backoffDelays = listOf(1500L, 4000L, 8000L)
+        for (waitMs in backoffDelays) {
+            delay(waitMs)
+            when (bridge.connectionStatus.value) {
+                ConnectionStatus.DISCONNECTED, ConnectionStatus.ERROR -> {
+                    bridge.reconnectLastAdapter(context)
+                }
+                ConnectionStatus.CONNECTED_ADAPTER,
+                ConnectionStatus.CONNECTED_SIMULATOR,
+                ConnectionStatus.CONNECTING,
+                ConnectionStatus.RECONNECTING -> break
+            }
+        }
+    }
 
     DisposableEffect(context, isCarDashboardActive, carPrefs.keepScreenOnInCarMode) {
         val window = context.findActivity()?.window
@@ -92,11 +150,31 @@ fun AppNavHost(bridge: ObdCoreBridge, dashboardPrefs: CarDashboardPreferences) {
         return
     }
 
+    if (showDrivingSafetyDialog) {
+        AlertDialog(
+            onDismissRequest = { showDrivingSafetyDialog = false },
+            title = { Text("Parked Only") },
+            text = { Text(drivingSafetyReason) },
+            confirmButton = {
+                Button(onClick = { showDrivingSafetyDialog = false }) {
+                    Text("OK")
+                }
+            },
+        )
+    }
+
     if (showTuning) {
         TuningScreen(
             bridge = bridge,
             onClose = { showTuning = false },
-            onOpenEcuFlash = { showEcuFlash = true },
+            onOpenEcuFlash = {
+                if (isMoving) {
+                    drivingSafetyReason = "Stop and park the vehicle before opening ECU Flash."
+                    showDrivingSafetyDialog = true
+                } else {
+                    showEcuFlash = true
+                }
+            },
         )
         return
     }
@@ -193,7 +271,11 @@ fun AppNavHost(bridge: ObdCoreBridge, dashboardPrefs: CarDashboardPreferences) {
 
     if (useNavigationRail) {
         Row(modifier = Modifier.fillMaxSize()) {
-            NavigationRail {
+            NavigationRail(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
                 AppTab.entries.forEach { tab ->
                     NavigationRailItem(
                         selected = currentTab == tab,

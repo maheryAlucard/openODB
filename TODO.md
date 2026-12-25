@@ -152,6 +152,6 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] **Step 12.3 — Customizable Dashboard Widgets, Presets & Persistence (`android`)**:
   - Support per-slot widget customization via an "Edit Dashboard" sheet / long-press: pick any live PID sensor or utility widget (`Trip & Fuel`, `Vehicle Health / MIL`, `Quick Actions`) and widget style (`Arc Gauge`, `Digital + Bar`, `Mini Sparkline`)
   - Add 1-tap dashboard presets (*Daily Driver*, *Sport / Performance*, *Health & Temps*, *Minimal Split-Screen*) and persist layouts in `SharedPreferences` (with optional per-VIN layout profiles)
-- [ ] **Step 12.4 — Head-Unit Auto-Reconnect, Safety Guardrails & Polish (`android`)**:
+- [x] **Step 12.4 — Head-Unit Auto-Reconnect, Safety Guardrails & Polish (`android`)**:
   - Implement opt-in auto-reconnect to the last known adapter on app launch/resume with graceful backoff after head-unit sleep/ACC wake
   - Add driver-friendly guardrails (warn or hide text-heavy/destructive actions like ECU Flash or Clear Codes when speed > 0) and verify safe-area insets across 16:9, ultra-wide (`1920×720`), and split-screen layouts

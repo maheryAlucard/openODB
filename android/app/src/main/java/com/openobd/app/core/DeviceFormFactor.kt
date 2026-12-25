@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import com.openobd.app.model.LiveSensorUi
 
 enum class DeviceFormFactor(val label: String) {
     PHONE("Phone"),
@@ -70,4 +71,11 @@ fun rememberDetectedFormFactor(): DeviceFormFactor {
         screenWidthDp = config.screenWidthDp,
         screenHeightDp = config.screenHeightDp,
     )
+}
+
+const val DRIVING_SPEED_THRESHOLD_KMH = 3.0
+
+fun isVehicleMoving(sensors: List<LiveSensorUi>): Boolean {
+    val speedKmh = sensors.firstOrNull { it.pid == 0x0D }?.value ?: 0.0
+    return speedKmh > DRIVING_SPEED_THRESHOLD_KMH
 }
