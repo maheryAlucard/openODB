@@ -7,6 +7,7 @@ import android.os.SystemClock
 import com.openobd.app.core.transport.BleTransport
 import com.openobd.app.core.transport.BluetoothClassicTransport
 import com.openobd.app.core.transport.ObdTransport
+import com.openobd.app.core.transport.UsbSerialTransport
 import com.openobd.app.core.transport.WifiTcpTransport
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
@@ -49,8 +50,9 @@ import uniffi.obd_ffi.ObdEngineHandle
 /**
  * Facade bridging Jetpack Compose UI to the native Rust `obd-ffi` core via UniFFI.
  */
-class ObdCoreBridge {
+class ObdCoreBridge(private val appContext: Context? = null) {
     private val engine: ObdEngineHandle = ObdEngineHandle()
+    private val garageRepo: GarageRepository? = appContext?.let { GarageRepository(it) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
     private var activeExternalTransport: ObdTransport? = null
@@ -88,6 +90,21 @@ class ObdCoreBridge {
     private val _recordingState = MutableStateFlow(RecordingStateUi())
     val recordingState: StateFlow<RecordingStateUi> = _recordingState.asStateFlow()
 
+    private val _lastAdapter = MutableStateFlow(garageRepo?.loadLastAdapter())
+    val lastAdapter: StateFlow<LastAdapterConfig?> = _lastAdapter.asStateFlow()
+
+    private val _savedVehicles = MutableStateFlow(
+        garageRepo?.loadVehicles() ?: listOf(
+            VehicleProfileUi(
+                vin = "1HGCM82633A004352",
+                label = "Daily Driver (Demo)",
+                adapterName = "Virtual ECU Simulator (Rust)",
+                lastConnected = "Ready offline",
+            ),
+        ),
+    )
+    val savedVehicles: StateFlow<List<VehicleProfileUi>> = _savedVehicles.asStateFlow()
+
     private val recordedRows = mutableListOf<RecordedRow>()
 
     val guidedChecks: List<GuidedCheckUi> = engine.guidedChecks().map { c ->
@@ -102,14 +119,21 @@ class ObdCoreBridge {
 
     fun findGuidedCheck(id: String): GuidedCheckUi? = guidedChecks.find { it.id == id }
 
-    val savedVehicles: List<VehicleProfileUi> = listOf(
-        VehicleProfileUi(
-            vin = "1HGCM82633A004352",
-            label = "Daily Driver (Demo)",
-            adapterName = "Virtual ECU Simulator (Rust)",
-            lastConnected = "Ready offline",
-        ),
-    )
+    fun renameVehicle(vin: String, newLabel: String) {
+        val repo = garageRepo ?: return
+        _savedVehicles.value = repo.renameVehicle(vin, newLabel)
+    }
+
+    fun reconnectLastAdapter(context: Context) {
+        val last = _lastAdapter.value ?: return
+        when (last.kind) {
+            AdapterKind.SIMULATOR -> connectScenario(_activeScenario.value)
+            AdapterKind.WIFI -> connectWifi(last.addressOrHost, last.port)
+            AdapterKind.BT_CLASSIC -> connectBluetooth(context, last.addressOrHost)
+            AdapterKind.BLE -> connectBle(context, last.addressOrHost)
+            AdapterKind.USB -> connectUsb(context)
+        }
+    }
 
     private val trackedSubscriptions = listOf(
         0x0C to FfiPollPriority.FAST,
@@ -139,15 +163,34 @@ class ObdCoreBridge {
     }
 
     fun connectWifi(host: String = "192.168.0.10", port: Int = 35000) {
-        connectExternalTransport(WifiTcpTransport(host = host.trim(), port = port))
+        val trimmed = host.trim()
+        connectExternalTransport(
+            WifiTcpTransport(host = trimmed, port = port),
+            LastAdapterConfig(AdapterKind.WIFI, trimmed, port, "Wi-Fi $trimmed:$port"),
+        )
     }
 
     fun connectBluetooth(context: Context, address: String) {
-        connectExternalTransport(BluetoothClassicTransport(context.applicationContext, address))
+        val addr = address.trim().uppercase()
+        connectExternalTransport(
+            BluetoothClassicTransport(context.applicationContext, addr),
+            LastAdapterConfig(AdapterKind.BT_CLASSIC, addr, label = "BT $addr"),
+        )
     }
 
     fun connectBle(context: Context, address: String) {
-        connectExternalTransport(BleTransport(context.applicationContext, address))
+        val addr = address.trim().uppercase()
+        connectExternalTransport(
+            BleTransport(context.applicationContext, addr),
+            LastAdapterConfig(AdapterKind.BLE, addr, label = "BLE $addr"),
+        )
+    }
+
+    fun connectUsb(context: Context) {
+        connectExternalTransport(
+            UsbSerialTransport(context.applicationContext),
+            LastAdapterConfig(AdapterKind.USB, label = "USB Serial Cable"),
+        )
     }
 
     @SuppressLint("MissingPermission")
@@ -166,7 +209,10 @@ class ObdCoreBridge {
         }.sortedWith(compareByDescending<PairedDeviceUi> { it.isLikelyObd }.thenBy { it.name })
     }.getOrDefault(emptyList())
 
-    private fun connectExternalTransport(transport: ObdTransport) {
+    private fun connectExternalTransport(
+        transport: ObdTransport,
+        adapterConfig: LastAdapterConfig,
+    ) {
         pollJob?.cancel()
         pollJob = null
         _lastError.value = null
@@ -180,6 +226,8 @@ class ObdCoreBridge {
                 activeExternalTransport = transport
 
                 val detectedVin = engine.connectExternal(FfiTransportAdapter(transport))
+                garageRepo?.saveLastAdapter(adapterConfig)
+                _lastAdapter.value = adapterConfig
                 finishConnectedSetup(detectedVin, ConnectionStatus.CONNECTED_ADAPTER, transport.name)
             }.onFailure { err ->
                 runCatching { transport.disconnect() }
@@ -204,6 +252,9 @@ class ObdCoreBridge {
                 activeExternalTransport = null
 
                 val detectedVin = engine.connectSimulatorScenario(scenario.toFfi())
+                val cfg = LastAdapterConfig(AdapterKind.SIMULATOR, label = "Virtual ECU")
+                garageRepo?.saveLastAdapter(cfg)
+                _lastAdapter.value = cfg
                 finishConnectedSetup(detectedVin, ConnectionStatus.CONNECTED_SIMULATOR, "Virtual ECU")
             }.onFailure { err ->
                 _lastError.value = err.message ?: "Simulator error"
@@ -219,6 +270,9 @@ class ObdCoreBridge {
     ) {
         _vin.value = detectedVin
         _activeTransportName.value = label
+        garageRepo?.let { repo ->
+            _savedVehicles.value = repo.upsertVehicle(detectedVin, label)
+        }
 
         val discoveredCount = runCatching { engine.discoverSupportedPids().size }.getOrDefault(0)
         _supportedPidCount.value = discoveredCount
@@ -290,6 +344,7 @@ class ObdCoreBridge {
     fun toggleRecording() {
         if (_recordingState.value.isRecording) {
             _recordingState.value = _recordingState.value.copy(isRecording = false)
+            appContext?.let { ObdSessionService.stop(it) }
         } else {
             synchronized(recordedRows) {
                 recordedRows.clear()
@@ -299,6 +354,7 @@ class ObdCoreBridge {
                 sampleCount = 0,
                 startedAtMs = System.currentTimeMillis(),
             )
+            appContext?.let { ObdSessionService.start(it, "Recording ${_activeTransportName.value}") }
         }
     }
 
@@ -354,6 +410,7 @@ class ObdCoreBridge {
     fun disconnect() {
         pollJob?.cancel()
         pollJob = null
+        appContext?.let { ObdSessionService.stop(it) }
         scope.launch {
             engine.disconnect()
             activeExternalTransport?.disconnect()
@@ -398,6 +455,7 @@ class ObdCoreBridge {
 
     fun close() {
         pollJob?.cancel()
+        appContext?.let { ObdSessionService.stop(it) }
         engine.disconnect()
         runBlocking { activeExternalTransport?.disconnect() }
         activeExternalTransport = null

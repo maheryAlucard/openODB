@@ -74,6 +74,7 @@ fun HomeScreen(
     val readiness by bridge.readiness.collectAsState()
     val supportedPidCount by bridge.supportedPidCount.collectAsState()
     val activeScenario by bridge.activeScenario.collectAsState()
+    val lastAdapter by bridge.lastAdapter.collectAsState()
     val activeFaultCount = dtcs.count { it.group == DtcGroup.ACTIVE }
     val isSimulator = status == ConnectionStatus.CONNECTED_SIMULATOR
     val connected = isSimulator || status == ConnectionStatus.CONNECTED_ADAPTER
@@ -131,6 +132,16 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Virtual ECU (Offline Demo)")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        showConnectSheet = false
+                        bridge.connectUsb(context)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Connect USB OTG Cable")
                 }
 
                 Text("Wi-Fi ELM327 (TCP)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -380,8 +391,14 @@ fun HomeScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { bridge.toggleSimulatorConnection() }) {
-                            Text(if (connected) "Disconnect" else "Try Demo ECU")
+                        if (!connected && lastAdapter != null) {
+                            Button(onClick = { bridge.reconnectLastAdapter(context) }) {
+                                Text("Reconnect · ${lastAdapter!!.label}")
+                            }
+                        } else {
+                            Button(onClick = { bridge.toggleSimulatorConnection() }) {
+                                Text(if (connected) "Disconnect" else "Try Demo ECU")
+                            }
                         }
                         if (!connected) {
                             OutlinedButton(
