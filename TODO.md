@@ -125,3 +125,17 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] **Step 10.3 — First Supported Open-Source ECU Target & Flash UI (Opt-In)**:
   - Add support for one well-documented open-source ECU family (user-supplied verified `.bin` files only; no blind auto-generated maps)
   - Build guarded ECU Flash UI with mandatory stock backup, step-by-step progress, interrupted-transfer recovery mode, and flash audit logging
+
+## Phase 11: OEM Coverage, Daily-Driver Features & Link Throughput
+- [x] **Step 11.1 — OEM Mode 22 PID Packs & Full-Module Scan (`obd-catalog` + `obd-engine` + Android)**:
+  - Add JSON-defined manufacturer-specific UDS `0x22` DID packs (VAG, BMW, Toyota, GM first): oil temp, DPF soot load, transmission temp, etc., auto-selected via existing VIN WMI → OEM mapping
+  - Implement "Scan All Modules": probe common CAN IDs with `0x3E` TesterPresent, then `0x19` ReadDTCInformation per responding ECU; show a whole-vehicle fault report grouped by module
+  - Add mock multi-ECU responders in `obd-sim` and tests for pack parsing and module discovery
+- [x] **Step 11.2 — Trip Computer & Fuel Economy (`obd-engine` + Android)**:
+  - Compute instantaneous/average fuel consumption from MAF (fallback: MAP/IAT speed-density) with fuel-type aware constants
+  - Track per-trip distance, duration, fuel used, and cost (user fuel price) and persist trip history per vehicle in `GarageRepository`
+  - Add Trip card on the dashboard and a trip history screen with CSV export
+- [x] **Step 11.3 — Adaptive Polling & Link Trimming (`obd-elm327` + `obd-engine`)**:
+  - Apply connect-time trims (`ATE0`, `ATS0`, `ATH0`, `ATCAF1`) and tune `ATST`/adaptive timing from measured adapter latency
+  - Detect STN chips and use `STPX`/STN-specific fast paths when available
+  - Auto-adjust Fast/Medium/Slow tier intervals and multi-PID batch size from rolling per-adapter response-time stats; add throughput benchmarks per transport

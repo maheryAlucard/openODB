@@ -7,20 +7,23 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use obd_catalog::{
-    all_guided_checks, describe_dtc_fallback, find_dtc, find_generic_dtc_title, find_oem_dtc,
-    find_pid, localize_dtc_summary, localize_pid_name, DtcSeverity, Locale,
+    all_guided_checks, decode_oem_pid_value, describe_dtc_fallback, find_dtc,
+    find_generic_dtc_title, find_oem_dtc, find_pid, localize_dtc_summary, localize_pid_name,
+    oem_from_vin, oem_pid_pack_for_group, oem_pid_pack_for_vin, DtcSeverity, Locale, OemGroup,
 };
 use obd_elm327::{
     qualify_adapter_for_flashing, Elm327Driver, ElmError, ElmState, TransportMedium,
-    MAX_MODE01_BATCH_SIZE,
+    MAX_MODE01_BATCH_SIZE, ST_IDENTIFY,
 };
 use obd_engine::{
     all_tuner_profiles, apply_tuner_profile, crc32_ieee, evaluate_flash_preflight,
-    export_tuner_csv, AccelMetric, AccelRunResult, AdaptiveScheduler, DemoOpenEcuProfile,
-    DynoPoint, DynoPullSummary, EcuTargetProfile, FlashOutcome, FlashPreflightInput,
-    FlashPreflightReport, FlashStage, FlashTransferEngine, PerformanceTracker, PollPriority,
-    Sample, StockRomBackup, TelemetryRingBuffer, Transport, TransportError, TunerLogProfile,
-    TunerProfileId, VehicleDynamics, VirtualDyno,
+    export_tuner_csv, scan_all_modules, AccelMetric, AccelRunResult, AdaptiveScheduler,
+    DemoOpenEcuProfile, DynoPoint, DynoPullSummary, EcuTargetProfile, FlashOutcome,
+    FlashPreflightInput, FlashPreflightReport, FlashStage, FlashTransferEngine, FuelType,
+    ModuleScanResult, PerformanceTracker, PollPriority, Sample, StockRomBackup,
+    TelemetryRingBuffer, Transport, TransportError, TripComputer, TripConfig, TripSampleInput,
+    TripSnapshot, TunerLogProfile, TunerProfileId, VehicleDynamics, VirtualDyno,
+    COMMON_CAN_MODULES,
 };
 use obd_protocol::{
     decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_mode06_results,
@@ -123,6 +126,18 @@ pub struct ServiceRoutineOutcome {
     pub rpm: f64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct OemPidReading {
+    pub oem_name: String,
+    pub did: u16,
+    pub short_name: String,
+    pub plain_name: String,
+    pub value: f64,
+    pub unit: String,
+    pub ecu_header: String,
+    pub is_warning: bool,
+}
+
 pub struct OpenObdCore {
     driver: Elm327Driver,
     scheduler: AdaptiveScheduler,
@@ -130,8 +145,11 @@ pub struct OpenObdCore {
     history: HashMap<u8, TelemetryRingBuffer>,
     performance: PerformanceTracker,
     dyno: VirtualDyno,
+    trip: TripComputer,
     adapter_banner: String,
     last_vin: String,
+    last_oem_group: Option<OemGroup>,
+    latency_tuned: bool,
     locale: Locale,
     last_stock_backup: Option<StockRomBackup>,
     transport: Option<Box<dyn Transport>>,
@@ -153,8 +171,11 @@ impl OpenObdCore {
             history: HashMap::new(),
             performance: PerformanceTracker::new(),
             dyno: VirtualDyno::new(VehicleDynamics::default()),
+            trip: TripComputer::default(),
             adapter_banner: String::new(),
             last_vin: String::new(),
+            last_oem_group: None,
+            latency_tuned: false,
             locale: Locale::En,
             last_stock_backup: None,
             transport: None,
@@ -186,6 +207,7 @@ impl OpenObdCore {
             .ok_or_else(|| "transport missing".to_string())?;
 
         self.adapter_banner.clear();
+        self.latency_tuned = false;
         for cmd in self.driver.init_sequence() {
             let resp = t.send_command(cmd).map_err(|e| {
                 self.driver.set_state(ElmState::Error);
@@ -196,10 +218,22 @@ impl OpenObdCore {
             }
             self.driver.detect_stn_from_response(&resp);
         }
+        // Best-effort STN identification if ATZ banner didn't already indicate one.
+        if !self.driver.capabilities().is_stn_adapter {
+            if let Ok(sti_resp) = t.send_command(ST_IDENTIFY) {
+                self.driver.detect_stn_from_response(&sti_resp);
+            }
+        }
+        if self.driver.capabilities().is_stn_adapter {
+            for cmd in self.driver.stn_fast_init_sequence() {
+                let _ = t.send_command(cmd);
+            }
+        }
         self.driver.set_state(ElmState::Ready);
 
-        // Best-effort VIN read for automatic vehicle profile matching & OEM DTC overlays.
+        // Best-effort VIN read for automatic vehicle profile matching & OEM DTC/PID packs.
         let vin = self.read_vin().unwrap_or_else(|_| "UNKNOWN".to_string());
+        self.last_oem_group = oem_from_vin(&vin);
         self.last_vin = vin.clone();
         Ok(vin)
     }
@@ -207,6 +241,8 @@ impl OpenObdCore {
     pub fn disconnect(&mut self) {
         self.transport = None;
         self.adapter_banner.clear();
+        self.last_oem_group = None;
+        self.latency_tuned = false;
         self.last_stock_backup = None;
         self.driver.set_state(ElmState::Disconnected);
     }
@@ -421,9 +457,12 @@ impl OpenObdCore {
     /// Polls one prioritized batch of due Mode 01 PIDs and appends readings to ring buffers.
     ///
     /// Automatically disables batching and retries PIDs individually if a clone ELM327 adapter
-    /// rejects a multi-PID CAN request.
+    /// rejects a multi-PID CAN request, and adapts timing/batch size from rolling RTT stats.
     pub fn poll_once(&mut self, now_ms: u64) -> Result<Vec<LiveReading>, String> {
-        let batch = self.scheduler.next_due_batch(now_ms, MAX_MODE01_BATCH_SIZE);
+        let cap = self
+            .scheduler
+            .recommended_batch_size(MAX_MODE01_BATCH_SIZE);
+        let batch = self.scheduler.next_due_batch(now_ms, cap);
         if batch.is_empty() {
             return Ok(Vec::new());
         }
@@ -433,6 +472,7 @@ impl OpenObdCore {
             match self.poll_pids(&batch, now_ms) {
                 Ok(readings) => {
                     self.scheduler.mark_polled(&batch, now_ms);
+                    self.maybe_apply_latency_tuning();
                     return Ok(readings);
                 }
                 Err(ElmError::NoData) | Err(ElmError::InvalidResponse(_)) => {
@@ -450,19 +490,53 @@ impl OpenObdCore {
             }
         }
         self.scheduler.mark_polled(&batch, now_ms);
+        self.maybe_apply_latency_tuning();
         Ok(readings)
     }
 
+    fn maybe_apply_latency_tuning(&mut self) {
+        if self.latency_tuned {
+            return;
+        }
+        let stats = self.scheduler.latency_stats();
+        if stats.sample_count() < 8 {
+            return;
+        }
+        let Some(avg_ms) = stats.avg_ms() else {
+            return;
+        };
+        let cmds = self.driver.build_timeout_tuning_commands(avg_ms);
+        if let Some(t) = self.transport.as_mut() {
+            for cmd in cmds {
+                let _ = t.send_command(&cmd);
+            }
+        }
+        self.latency_tuned = true;
+    }
+
     fn poll_pids(&mut self, pids: &[u8], now_ms: u64) -> Result<Vec<LiveReading>, ElmError> {
-        let cmd = self.driver.build_pid_request(pids);
+        let used_stpx =
+            self.driver.capabilities().is_stn_adapter && self.driver.capabilities().stn_stpx_enabled;
+        let cmd = self.driver.build_fast_pid_request(pids);
+        let started = std::time::Instant::now();
         let raw = self
             .transport
             .as_mut()
             .ok_or_else(|| ElmError::InvalidResponse("not connected".to_string()))?
             .send_command(&cmd)
             .map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
+        let rtt_ms = started.elapsed().as_millis() as u64;
+        self.scheduler.record_poll_latency(rtt_ms);
 
-        let lines = self.driver.parse_response(&raw)?;
+        let lines = match self.driver.parse_response(&raw) {
+            Ok(l) => l,
+            Err(err) => {
+                if used_stpx && matches!(err, ElmError::InvalidResponse(_)) {
+                    self.driver.disable_stn_stpx();
+                }
+                return Err(err);
+            }
+        };
         let payload =
             extract_iso_tp_payload(&lines).map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
         let decoded =
@@ -864,26 +938,34 @@ impl OpenObdCore {
         let routine_id = kind.routine_id();
         let routine_name = kind.display_name().to_string();
 
-        if battery_voltage_v < 12.2 {
+        if !battery_voltage_v.is_finite() || battery_voltage_v < 12.2 {
+            let message = if !battery_voltage_v.is_finite() {
+                "Aborted: no live battery voltage reading received yet.".to_string()
+            } else {
+                format!(
+                    "Aborted: battery voltage too low ({battery_voltage_v:.1} V). Connect a maintainer (>= 12.2 V)."
+                )
+            };
             return Ok(ServiceRoutineOutcome {
                 routine_name,
                 routine_id,
                 succeeded: false,
-                message: format!(
-                    "Aborted: battery voltage too low ({battery_voltage_v:.1} V). Connect a maintainer (>= 12.2 V)."
-                ),
+                message,
                 voltage_v: battery_voltage_v,
                 rpm: engine_rpm,
             });
         }
-        if engine_rpm > 10.0 {
+        if !engine_rpm.is_finite() || engine_rpm > 10.0 {
+            let message = if !engine_rpm.is_finite() {
+                "Aborted: no live engine RPM reading received yet.".to_string()
+            } else {
+                format!("Aborted: engine must be OFF (KOEO). Current RPM: {engine_rpm:.0}.")
+            };
             return Ok(ServiceRoutineOutcome {
                 routine_name,
                 routine_id,
                 succeeded: false,
-                message: format!(
-                    "Aborted: engine must be OFF (KOEO). Current RPM: {engine_rpm:.0}."
-                ),
+                message,
                 voltage_v: battery_voltage_v,
                 rpm: engine_rpm,
             });
@@ -923,6 +1005,94 @@ impl OpenObdCore {
                 rpm: engine_rpm,
             }),
         }
+    }
+
+    pub fn current_oem_name(&self) -> Option<String> {
+        self.last_oem_group.map(|g| g.display_name().to_string())
+    }
+
+    pub fn read_oem_pids(&mut self, oem_override: Option<&str>) -> Result<Vec<OemPidReading>, String> {
+        if self.transport.is_none() {
+            return Err("not connected".to_string());
+        }
+        let pack = match oem_override.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("vag") | Some("vw") | Some("audi") => oem_pid_pack_for_group(OemGroup::VwAudiGroup),
+            Some("bmw") | Some("mini") => oem_pid_pack_for_group(OemGroup::BmwMini),
+            Some("toyota") | Some("lexus") => oem_pid_pack_for_group(OemGroup::ToyotaLexus),
+            Some("gm") | Some("chevrolet") | Some("chevy") => {
+                oem_pid_pack_for_group(OemGroup::GmChevrolet)
+            }
+            _ => self
+                .last_oem_group
+                .and_then(oem_pid_pack_for_group)
+                .or_else(|| oem_pid_pack_for_vin(&self.last_vin)),
+        };
+
+        let Some(pack) = pack else {
+            return Ok(Vec::new());
+        };
+
+        let mut readings = Vec::new();
+        for spec in &pack.pids {
+            let header_cmd = format!("ATSH{}", spec.ecu_header.trim().to_ascii_uppercase());
+            if let Some(t) = self.transport.as_mut() {
+                let _ = t.send_command(&header_cmd);
+            }
+            let Ok(resp) = self.send_uds(&encode_read_did(spec.did)) else {
+                continue;
+            };
+            let Ok(raw_bytes) = decode_read_did_response(spec.did, &resp) else {
+                continue;
+            };
+            let Some(value) = decode_oem_pid_value(&spec.formula, &raw_bytes) else {
+                continue;
+            };
+            let is_warning = spec.min_normal.is_some_and(|min| value < min)
+                || spec.max_normal.is_some_and(|max| value > max);
+            readings.push(OemPidReading {
+                oem_name: pack.display_name.clone(),
+                did: spec.did,
+                short_name: spec.short_name.clone(),
+                plain_name: spec.plain_name.clone(),
+                value,
+                unit: spec.unit.clone(),
+                ecu_header: spec.ecu_header.clone(),
+                is_warning,
+            });
+        }
+        // Always restore default functional addressing.
+        if let Some(t) = self.transport.as_mut() {
+            let _ = t.send_command("ATSH7DF");
+        }
+        Ok(readings)
+    }
+
+    pub fn scan_all_modules(&mut self) -> Result<Vec<ModuleScanResult>, String> {
+        let transport = self
+            .transport
+            .as_deref_mut()
+            .ok_or_else(|| "not connected".to_string())?;
+        Ok(scan_all_modules(transport, COMMON_CAN_MODULES))
+    }
+
+    pub fn configure_trip(&mut self, config: TripConfig) {
+        self.trip.set_config(config);
+    }
+
+    pub fn start_trip(&mut self, now_ms: u64) {
+        self.trip.start(now_ms);
+    }
+
+    pub fn update_trip(&mut self, input: TripSampleInput) -> TripSnapshot {
+        self.trip.update(input)
+    }
+
+    pub fn reset_trip(&mut self) {
+        self.trip.reset();
+    }
+
+    pub fn trip_snapshot(&self) -> TripSnapshot {
+        self.trip.snapshot()
     }
 }
 
@@ -1446,6 +1616,118 @@ pub struct FfiImageValidation {
     pub expected_size: u32,
     pub checksum: u32,
     pub detail: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiOemPidReading {
+    pub oem_name: String,
+    pub did: u16,
+    pub short_name: String,
+    pub plain_name: String,
+    pub value: f64,
+    pub unit: String,
+    pub ecu_header: String,
+    pub is_warning: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiModuleDtcEntry {
+    pub code: String,
+    pub status_mask: u8,
+    pub active: bool,
+    pub pending: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiModuleScanResult {
+    pub tx_header: u16,
+    pub rx_header: u16,
+    pub short_name: String,
+    pub name: String,
+    pub responding: bool,
+    pub dtcs: Vec<FfiModuleDtcEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiFuelType {
+    Gasoline,
+    Diesel,
+    E85,
+}
+
+impl From<FfiFuelType> for FuelType {
+    fn from(f: FfiFuelType) -> Self {
+        match f {
+            FfiFuelType::Gasoline => FuelType::Gasoline,
+            FfiFuelType::Diesel => FuelType::Diesel,
+            FfiFuelType::E85 => FuelType::E85,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiTripConfig {
+    pub fuel_type: FfiFuelType,
+    pub fuel_price_per_liter: f64,
+    pub engine_displacement_l: f64,
+    pub volumetric_efficiency: f64,
+}
+
+impl From<FfiTripConfig> for TripConfig {
+    fn from(c: FfiTripConfig) -> Self {
+        Self {
+            fuel_type: c.fuel_type.into(),
+            fuel_price_per_liter: c.fuel_price_per_liter,
+            engine_displacement_l: c.engine_displacement_l,
+            volumetric_efficiency: c.volumetric_efficiency,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiTripSnapshot {
+    pub active: bool,
+    pub distance_km: f64,
+    pub duration_sec: f64,
+    pub fuel_used_l: f64,
+    pub instant_l_per_hour: f64,
+    pub instant_l_per_100km: Option<f64>,
+    pub avg_l_per_100km: Option<f64>,
+    pub avg_mpg_us: Option<f64>,
+    pub avg_speed_kmh: f64,
+    pub trip_cost: f64,
+    pub used_maf_fallback: bool,
+}
+
+impl From<TripSnapshot> for FfiTripSnapshot {
+    fn from(s: TripSnapshot) -> Self {
+        Self {
+            active: s.active,
+            distance_km: s.distance_km,
+            duration_sec: s.duration_sec,
+            fuel_used_l: s.fuel_used_l,
+            instant_l_per_hour: s.instant_l_per_hour,
+            instant_l_per_100km: s.instant_l_per_100km,
+            avg_l_per_100km: s.avg_l_per_100km,
+            avg_mpg_us: s.avg_mpg_us,
+            avg_speed_kmh: s.avg_speed_kmh,
+            trip_cost: s.trip_cost,
+            used_maf_fallback: s.used_maf_fallback,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiLinkTuningStats {
+    pub sample_count: u32,
+    pub avg_rtt_ms: Option<f64>,
+    pub max_rtt_ms: Option<u64>,
+    pub fast_interval_ms: u64,
+    pub medium_interval_ms: u64,
+    pub slow_interval_ms: u64,
+    pub recommended_batch_size: u32,
+    pub is_stn_adapter: bool,
+    pub stn_stpx_enabled: bool,
 }
 
 impl From<FlashOutcome> for FfiFlashOutcome {
@@ -2018,6 +2300,141 @@ impl ObdEngineHandle {
         .map(FfiFlashOutcome::from)
         .map_err(FfiError::from)
     }
+
+    pub fn current_oem_name(&self) -> Option<String> {
+        let core = self.inner.lock().ok()?;
+        core.current_oem_name()
+    }
+
+    pub fn read_oem_pids(&self, oem_override: Option<String>) -> Result<Vec<FfiOemPidReading>, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.read_oem_pids(oem_override.as_deref())
+            .map(|list| {
+                list.into_iter()
+                    .map(|r| FfiOemPidReading {
+                        oem_name: r.oem_name,
+                        did: r.did,
+                        short_name: r.short_name,
+                        plain_name: r.plain_name,
+                        value: r.value,
+                        unit: r.unit,
+                        ecu_header: r.ecu_header,
+                        is_warning: r.is_warning,
+                    })
+                    .collect()
+            })
+            .map_err(FfiError::from)
+    }
+
+    pub fn scan_all_modules(&self) -> Result<Vec<FfiModuleScanResult>, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.scan_all_modules()
+            .map(|mods| {
+                mods.into_iter()
+                    .map(|m| FfiModuleScanResult {
+                        tx_header: m.tx_header,
+                        rx_header: m.rx_header,
+                        short_name: m.short_name,
+                        name: m.name,
+                        responding: m.responding,
+                        dtcs: m
+                            .dtcs
+                            .into_iter()
+                            .map(|d| FfiModuleDtcEntry {
+                                code: d.code,
+                                status_mask: d.status_mask,
+                                active: d.active,
+                                pending: d.pending,
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            })
+            .map_err(FfiError::from)
+    }
+
+    pub fn configure_trip(&self, config: FfiTripConfig) {
+        if let Ok(mut core) = self.inner.lock() {
+            core.configure_trip(config.into());
+        }
+    }
+
+    pub fn start_trip(&self, now_ms: u64) {
+        if let Ok(mut core) = self.inner.lock() {
+            core.start_trip(now_ms);
+        }
+    }
+
+    pub fn update_trip(
+        &self,
+        timestamp_ms: u64,
+        speed_kmh: f64,
+        maf_gs: Option<f64>,
+        map_kpa: Option<f64>,
+        iat_c: Option<f64>,
+        rpm: Option<f64>,
+    ) -> FfiTripSnapshot {
+        let Ok(mut core) = self.inner.lock() else {
+            return TripSnapshot::default().into();
+        };
+        core.update_trip(TripSampleInput {
+            timestamp_ms,
+            speed_kmh,
+            maf_gs,
+            map_kpa,
+            iat_c,
+            rpm,
+        })
+        .into()
+    }
+
+    pub fn reset_trip(&self) {
+        if let Ok(mut core) = self.inner.lock() {
+            core.reset_trip();
+        }
+    }
+
+    pub fn trip_snapshot(&self) -> FfiTripSnapshot {
+        self.inner
+            .lock()
+            .map(|c| c.trip_snapshot().into())
+            .unwrap_or_else(|_| TripSnapshot::default().into())
+    }
+
+    pub fn link_tuning_stats(&self) -> FfiLinkTuningStats {
+        let Ok(core) = self.inner.lock() else {
+            return FfiLinkTuningStats {
+                sample_count: 0,
+                avg_rtt_ms: None,
+                max_rtt_ms: None,
+                fast_interval_ms: 50,
+                medium_interval_ms: 250,
+                slow_interval_ms: 2000,
+                recommended_batch_size: MAX_MODE01_BATCH_SIZE as u32,
+                is_stn_adapter: false,
+                stn_stpx_enabled: false,
+            };
+        };
+        let snap = core.scheduler.tuning_snapshot(MAX_MODE01_BATCH_SIZE);
+        let caps = core.driver.capabilities();
+        FfiLinkTuningStats {
+            sample_count: snap.sample_count as u32,
+            avg_rtt_ms: snap.avg_rtt_ms,
+            max_rtt_ms: snap.max_rtt_ms,
+            fast_interval_ms: snap.fast_interval_ms,
+            medium_interval_ms: snap.medium_interval_ms,
+            slow_interval_ms: snap.slow_interval_ms,
+            recommended_batch_size: snap.recommended_batch_size as u32,
+            is_stn_adapter: caps.is_stn_adapter,
+            stn_stpx_enabled: caps.stn_stpx_enabled,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2472,5 +2889,60 @@ mod tests {
         handle.subscribe_pid(0x0C, FfiPollPriority::Fast);
         let live = handle.poll_once(0).unwrap();
         assert_eq!(live[0].plain_name, "Régime moteur");
+    }
+
+    #[test]
+    fn ffi_exposes_oem_mode22_pids_full_module_scan_trip_and_link_stats() {
+        let handle = ObdEngineHandle::new();
+        // Connect with a VAG VIN to auto-select the VAG Mode 22 pack.
+        handle
+            .connect_external(Box::new(MockFfiTransport {
+                ecu: Mutex::new(
+                    VirtualEcuTransport::with_scenario(SimScenario::Cylinder1Misfire)
+                        .with_vin("WVWZZZ1KZ6W123456"),
+                ),
+            }))
+            .unwrap();
+
+        assert_eq!(
+            handle.current_oem_name().as_deref(),
+            Some("VW / Audi / Skoda / Seat")
+        );
+
+        let vag_pids = handle.read_oem_pids(None).unwrap();
+        assert_eq!(vag_pids.len(), 5);
+        let oil = vag_pids.iter().find(|p| p.did == 0x2001).unwrap();
+        assert!((oil.value - 95.0).abs() < 1e-6);
+
+        let bmw_pids = handle.read_oem_pids(Some("bmw".to_string())).unwrap();
+        assert_eq!(bmw_pids.len(), 5);
+        assert!(bmw_pids.iter().any(|p| p.short_name == "BMW_VANOS_IN"));
+
+        let modules = handle.scan_all_modules().unwrap();
+        assert!(modules.iter().any(|m| m.short_name == "ECM" && m.responding));
+        assert!(modules
+            .iter()
+            .any(|m| m.short_name == "TCM" && m.dtcs.iter().any(|d| d.code == "P0700")));
+        assert!(modules
+            .iter()
+            .any(|m| m.short_name == "ABS" && m.dtcs.iter().any(|d| d.code == "C0035")));
+
+        handle.configure_trip(FfiTripConfig {
+            fuel_type: FfiFuelType::Gasoline,
+            fuel_price_per_liter: 1.8,
+            engine_displacement_l: 2.0,
+            volumetric_efficiency: 0.85,
+        });
+        handle.start_trip(0);
+        let snap = handle.update_trip(4_000, 90.0, Some(15.0), None, None, Some(2200.0));
+        assert!(snap.active);
+        assert!(snap.distance_km > 0.09);
+        assert!(snap.fuel_used_l > 0.0);
+
+        handle.subscribe_pid(0x0C, FfiPollPriority::Fast);
+        let _ = handle.poll_once(0).unwrap();
+        let stats = handle.link_tuning_stats();
+        assert!(stats.sample_count >= 1);
+        assert_eq!(stats.recommended_batch_size, 6);
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -27,10 +28,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.model.ConnectionStatus
+import com.openobd.app.ui.components.ActionResultBanner
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,28 +55,48 @@ fun SessionsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val status by bridge.connectionStatus.collectAsState()
     val vin by bridge.vin.collectAsState()
     val transportName by bridge.activeTransportName.collectAsState()
     val recording by bridge.recordingState.collectAsState()
     val savedVehicles by bridge.savedVehicles.collectAsState()
     val savedSessions by bridge.savedSessions.collectAsState()
+    val savedTrips by bridge.savedTrips.collectAsState()
     val dtcHistory by bridge.dtcHistory.collectAsState()
     val gpsEnabled by bridge.gpsEnabled.collectAsState()
     val gpsFix by bridge.latestGpsFix.collectAsState()
     val webhookConfig by bridge.webhookConfig.collectAsState()
     var webhookUrl by remember(webhookConfig.url) { mutableStateOf(webhookConfig.url) }
     var webhookToken by remember(webhookConfig.bearerToken) { mutableStateOf(webhookConfig.bearerToken) }
-    var exportStatus by remember { mutableStateOf<String?>(null) }
+    var bannerMessage by remember { mutableStateOf<String?>(null) }
+    var bannerIsError by remember { mutableStateOf(false) }
+    val prevWebhookStatus = remember { mutableStateOf(webhookConfig.lastStatus) }
+
+    fun showBanner(message: String, isError: Boolean = false) {
+        bannerMessage = message
+        bannerIsError = isError
+        scope.launch { listState.animateScrollToItem(0) }
+    }
+
+    LaunchedEffect(webhookConfig.lastStatus) {
+        val st = webhookConfig.lastStatus
+        if (!st.isNullOrBlank() && st != prevWebhookStatus.value) {
+            prevWebhookStatus.value = st
+            val isErr = st.startsWith("Failed", ignoreCase = true) || st.startsWith("Enter ", ignoreCase = true)
+            showBanner("Webhook: $st", isError = isErr)
+        }
+    }
 
     val gpsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
             bridge.setGpsEnabled(context, true)
-            exportStatus = "GPS route correlation enabled."
+            showBanner("GPS route correlation enabled.", isError = false)
         } else {
-            exportStatus = "Location permission denied; GPS stays disabled."
+            showBanner("Location permission denied; GPS stays disabled.", isError = true)
         }
     }
     var pendingExportSessionId by remember { mutableStateOf<Long?>(null) }
@@ -124,13 +149,16 @@ fun SessionsScreen(
                 context.contentResolver.openOutputStream(uri)?.use { stream ->
                     stream.write(csv.toByteArray(Charsets.UTF_8))
                 }
-                exportStatus = if (sessionId != null) {
-                    "Exported saved session #$sessionId to CSV."
-                } else {
-                    "Exported ${recording.sampleCount} row(s) to CSV."
-                }
+                showBanner(
+                    if (sessionId != null) {
+                        "Exported saved session #$sessionId to CSV."
+                    } else {
+                        "Exported ${recording.sampleCount} row(s) to CSV."
+                    },
+                    isError = false,
+                )
             }.onFailure { err ->
-                exportStatus = "CSV export failed: ${err.message}"
+                showBanner("CSV export failed: ${err.message}", isError = true)
             }
         }
     }
@@ -146,18 +174,38 @@ fun SessionsScreen(
                 context.contentResolver.openOutputStream(uri)?.use { stream ->
                     stream.write(json.toByteArray(Charsets.UTF_8))
                 }
-                exportStatus = if (sessionId != null) {
-                    "Exported saved session #$sessionId to JSON."
-                } else {
-                    "Exported ${recording.sampleCount} row(s) to JSON."
-                }
+                showBanner(
+                    if (sessionId != null) {
+                        "Exported saved session #$sessionId to JSON."
+                    } else {
+                        "Exported ${recording.sampleCount} row(s) to JSON."
+                    },
+                    isError = false,
+                )
             }.onFailure { err ->
-                exportStatus = "JSON export failed: ${err.message}"
+                showBanner("JSON export failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    val tripsCsvExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val csv = bridge.buildTripHistoryCsv()
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(csv.toByteArray(Charsets.UTF_8))
+                }
+                showBanner("Exported ${savedTrips.size} trip(s) to CSV.", isError = false)
+            }.onFailure { err ->
+                showBanner("Trip CSV export failed: ${err.message}", isError = true)
             }
         }
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .padding(16.dp),
@@ -169,6 +217,17 @@ fun SessionsScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
+        }
+
+        bannerMessage?.let { msg ->
+            item(key = "banner") {
+                ActionResultBanner(
+                    title = if (bannerIsError) "Action Failed" else "Action Complete",
+                    message = msg,
+                    isError = bannerIsError,
+                    onDismiss = { bannerMessage = null },
+                )
+            }
         }
 
         // Live Telemetry Recorder & Export
@@ -256,14 +315,6 @@ fun SessionsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Share Health Report")
-                    }
-
-                    exportStatus?.let { msg ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
                     }
                 }
             }
@@ -408,6 +459,62 @@ fun SessionsScreen(
                         Text("Connected Session", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text("VIN: $vin", style = MaterialTheme.typography.bodySmall)
                         Text("Adapter: $transportName", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        if (savedTrips.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Trip History",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TextButton(onClick = { tripsCsvExporter.launch("openobd-trips.csv") }) {
+                        Text("Export CSV")
+                    }
+                }
+            }
+
+            items(savedTrips, key = { "trip-${it.id}" }) { trip ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%.2f km · %.2f L · $%.2f",
+                                    trip.distanceKm,
+                                    trip.fuelUsedL,
+                                    trip.tripCost,
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val eco = trip.avgLPer100Km?.let { l100 ->
+                                String.format(Locale.US, "%.1f L/100km", l100)
+                            } ?: "—"
+                            Text(
+                                text = "${trip.vin.takeLast(6)} · $eco · ${dateFormatter.format(Date(trip.endedAtMs))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { bridge.deleteSavedTrip(trip.id) }) {
+                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }

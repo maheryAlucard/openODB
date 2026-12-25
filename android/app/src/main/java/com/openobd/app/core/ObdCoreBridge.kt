@@ -22,23 +22,31 @@ import com.openobd.app.model.FlashAuditUi
 import com.openobd.app.model.FlashOutcomeUi
 import com.openobd.app.model.FlashPreflightUi
 import com.openobd.app.model.FreezeFrameUi
+import com.openobd.app.model.FuelTypeUi
 import com.openobd.app.model.GpsFixUi
 import com.openobd.app.model.GuidedCheckUi
 import com.openobd.app.model.ImageValidationUi
+import com.openobd.app.model.LinkTuningUi
 import com.openobd.app.model.LiveSensorUi
 import com.openobd.app.model.Mode06TestUi
+import com.openobd.app.model.ModuleDtcUi
+import com.openobd.app.model.ModuleScanResultUi
+import com.openobd.app.model.OemPidReadingUi
 import com.openobd.app.model.PairedDeviceUi
 import com.openobd.app.model.PreflightCheckUi
 import com.openobd.app.model.ReadinessUi
 import com.openobd.app.model.RecordedRow
 import com.openobd.app.model.RecordingStateUi
 import com.openobd.app.model.SavedSessionUi
+import com.openobd.app.model.SavedTripUi
 import com.openobd.app.model.SearchCategory
 import com.openobd.app.model.ServiceRoutineOutcomeUi
 import com.openobd.app.model.ServiceRoutineUi
 import com.openobd.app.model.SimScenarioUi
 import com.openobd.app.model.SmartFinderResult
 import com.openobd.app.model.StockBackupUi
+import com.openobd.app.model.TripConfigUi
+import com.openobd.app.model.TripSnapshotUi
 import com.openobd.app.model.TunerLiveStripUi
 import com.openobd.app.model.TunerProfileUi
 import com.openobd.app.model.VehicleDynamicsUi
@@ -50,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,7 +81,11 @@ import uniffi.obd_ffi.FfiFlashAuditEntry
 import uniffi.obd_ffi.FfiFlashOutcome
 import uniffi.obd_ffi.FfiFlashPreflightReport
 import uniffi.obd_ffi.FfiFreezeFrame
+import uniffi.obd_ffi.FfiFuelType
+import uniffi.obd_ffi.FfiLinkTuningStats
 import uniffi.obd_ffi.FfiMode06Test
+import uniffi.obd_ffi.FfiModuleScanResult
+import uniffi.obd_ffi.FfiOemPidReading
 import uniffi.obd_ffi.FfiPollPriority
 import uniffi.obd_ffi.FfiReadinessStatus
 import uniffi.obd_ffi.FfiSearchKind
@@ -81,6 +94,8 @@ import uniffi.obd_ffi.FfiServiceRoutineOutcome
 import uniffi.obd_ffi.FfiSimScenario
 import uniffi.obd_ffi.FfiTransport
 import uniffi.obd_ffi.FfiTransportMedium
+import uniffi.obd_ffi.FfiTripConfig
+import uniffi.obd_ffi.FfiTripSnapshot
 import uniffi.obd_ffi.FfiTunerProfileId
 import uniffi.obd_ffi.FfiVehicleDynamics
 import uniffi.obd_ffi.ObdEngineHandle
@@ -102,6 +117,10 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private var activeAdapterLabel: String? = null
     private var activeTransportMedium: FfiTransportMedium = FfiTransportMedium.SIMULATOR
     private var activeSessionId: Long? = null
+    @Volatile
+    private var lastLinkLatencyMs: UInt = 0u
+    @Volatile
+    private var linkErrorCount: UInt = 0u
 
     private val _connectionStatus = MutableStateFlow(ConnectionStatus.DISCONNECTED)
     val connectionStatus: StateFlow<ConnectionStatus> = _connectionStatus.asStateFlow()
@@ -205,6 +224,32 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private val _lastFlashOutcome = MutableStateFlow<FlashOutcomeUi?>(null)
     val lastFlashOutcome: StateFlow<FlashOutcomeUi?> = _lastFlashOutcome.asStateFlow()
 
+    private val _oemName = MutableStateFlow<String?>(null)
+    val oemName: StateFlow<String?> = _oemName.asStateFlow()
+
+    private val _oemPidReadings = MutableStateFlow<List<OemPidReadingUi>>(emptyList())
+    val oemPidReadings: StateFlow<List<OemPidReadingUi>> = _oemPidReadings.asStateFlow()
+
+    private val _moduleScanResults = MutableStateFlow<List<ModuleScanResultUi>>(emptyList())
+    val moduleScanResults: StateFlow<List<ModuleScanResultUi>> = _moduleScanResults.asStateFlow()
+
+    private val _isScanningModules = MutableStateFlow(false)
+    val isScanningModules: StateFlow<Boolean> = _isScanningModules.asStateFlow()
+
+    private val _tripConfig = MutableStateFlow(garageRepo?.loadTripConfig() ?: TripConfigUi())
+    val tripConfig: StateFlow<TripConfigUi> = _tripConfig.asStateFlow()
+
+    private val _tripSnapshot = MutableStateFlow(TripSnapshotUi())
+    val tripSnapshot: StateFlow<TripSnapshotUi> = _tripSnapshot.asStateFlow()
+
+    private val _savedTrips = MutableStateFlow(garageRepo?.loadTrips().orEmpty())
+    val savedTrips: StateFlow<List<SavedTripUi>> = _savedTrips.asStateFlow()
+
+    private val _linkTuning = MutableStateFlow(LinkTuningUi())
+    val linkTuning: StateFlow<LinkTuningUi> = _linkTuning.asStateFlow()
+
+    private var tripStartedAtWallMs: Long = 0L
+
     val serviceRoutines: List<ServiceRoutineUi> = listOf(
         ServiceRoutineUi(
             id = FfiServiceRoutineKind.THROTTLE_BODY_ADAPTATION.name,
@@ -240,6 +285,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
 
     init {
         engine.configureVirtualDyno(_vehicleDynamics.value.toFfi())
+        engine.configureTrip(_tripConfig.value.toFfi())
     }
 
     val guidedChecks: List<GuidedCheckUi> = engine.guidedChecks().map { c ->
@@ -354,6 +400,9 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     ) {
         pollJob?.cancel()
         pollJob = null
+        synchronized(latestPidValues) { latestPidValues.clear() }
+        lastLinkLatencyMs = 0u
+        linkErrorCount = 0u
         _lastError.value = null
         _connectionStatus.value = ConnectionStatus.CONNECTING
         val initialTransport = transportFactory()
@@ -368,7 +417,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
                 initialTransport.connect().getOrThrow()
                 activeExternalTransport = initialTransport
 
-                val detectedVin = engine.connectExternal(FfiTransportAdapter(initialTransport))
+                val detectedVin = engine.connectExternal(wrapTransport(initialTransport))
                 garageRepo?.saveLastAdapter(adapterConfig)
                 _lastAdapter.value = adapterConfig
                 finishConnectedSetup(detectedVin, ConnectionStatus.CONNECTED_ADAPTER, initialTransport.name)
@@ -388,6 +437,9 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private fun connectScenario(scenario: SimScenarioUi) {
         pollJob?.cancel()
         pollJob = null
+        synchronized(latestPidValues) { latestPidValues.clear() }
+        lastLinkLatencyMs = 0u
+        linkErrorCount = 0u
         activeAdapterFactory = null
         activeAdapterLabel = null
         _lastError.value = null
@@ -440,6 +492,12 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
         _mode06Tests.value = runCatching { engine.readMode06Tests().map { it.toUi() } }.getOrDefault(emptyList())
         _ecuIdentity.value = runCatching { engine.readEcuIdentity().toUi() }.getOrNull()
+        _oemName.value = engine.currentOemName()
+        _oemPidReadings.value = runCatching { engine.readOemPids(null).map { it.toUi() } }.getOrDefault(emptyList())
+        tripStartedAtWallMs = System.currentTimeMillis()
+        engine.startTrip(SystemClock.elapsedRealtime().toULong())
+        _tripSnapshot.value = engine.tripSnapshot().toUi()
+        _linkTuning.value = engine.linkTuningStats().toUi()
         _connectionStatus.value = targetStatus
         startPollingLoop()
     }
@@ -490,6 +548,22 @@ class ObdCoreBridge(private val appContext: Context? = null) {
                                 _lastDynoPull.value = pull.toUi()
                             }
                         }
+                        val tripSpeed = synchronized(latestPidValues) { latestPidValues[0x0D] }
+                        val tripMaf = synchronized(latestPidValues) { latestPidValues[0x10] }
+                        val tripMap = synchronized(latestPidValues) { latestPidValues[0x0B] }
+                        val tripIat = synchronized(latestPidValues) { latestPidValues[0x0F] }
+                        val tripRpm = synchronized(latestPidValues) { latestPidValues[0x0C] }
+                        if (tripSpeed != null && (tripMaf != null || (tripMap != null && tripRpm != null))) {
+                            _tripSnapshot.value = engine.updateTrip(
+                                timestampMs = nowMs,
+                                speedKmh = tripSpeed,
+                                mafGs = tripMaf,
+                                mapKpa = tripMap,
+                                iatC = tripIat,
+                                rpm = tripRpm,
+                            ).toUi()
+                        }
+                        _linkTuning.value = engine.linkTuningStats().toUi()
                         val updated = _sensors.value.map { current ->
                             val reading = readingByPid[current.pid]
                             if (reading != null) {
@@ -546,8 +620,10 @@ class ObdCoreBridge(private val appContext: Context? = null) {
                 activeExternalTransport?.disconnect()
                 val nextTransport = factory()
                 nextTransport.connect().getOrThrow()
-                engine.connectExternal(FfiTransportAdapter(nextTransport))
+                engine.connectExternal(wrapTransport(nextTransport))
                 activeExternalTransport = nextTransport
+                lastLinkLatencyMs = 0u
+                linkErrorCount = 0u
                 trackedSubscriptions.forEach { (pid, priority) ->
                     engine.subscribePid(pid.toUByte(), priority)
                 }
@@ -776,6 +852,9 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     fun disconnect() {
         pollJob?.cancel()
         pollJob = null
+        synchronized(latestPidValues) { latestPidValues.clear() }
+        lastLinkLatencyMs = 0u
+        linkErrorCount = 0u
         activeAdapterFactory = null
         activeAdapterLabel = null
         val finishingId = activeSessionId
@@ -793,6 +872,9 @@ class ObdCoreBridge(private val appContext: Context? = null) {
             engine.disconnect()
             activeExternalTransport?.disconnect()
             activeExternalTransport = null
+            synchronized(latestPidValues) { latestPidValues.clear() }
+            lastLinkLatencyMs = 0u
+            linkErrorCount = 0u
             _readiness.value = null
             _freezeFrame.value = null
             _mode06Tests.value = emptyList()
@@ -807,13 +889,29 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         }
     }
 
+    private suspend fun <T> withExclusiveBus(block: suspend () -> T): T {
+        pollJob?.cancelAndJoin()
+        pollJob = null
+        return try {
+            block()
+        } finally {
+            if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR ||
+                _connectionStatus.value == ConnectionStatus.CONNECTED_ADAPTER
+            ) {
+                startPollingLoop()
+            }
+        }
+    }
+
     fun clearActiveAndPendingDtcs() {
         scope.launch {
-            runCatching {
-                engine.clearDtcs()
-                _dtcs.value = engine.scanDtcs().map { it.toUi() }
-                _readiness.value = runCatching { engine.readReadiness().toUi() }.getOrNull()
-                _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
+            withExclusiveBus {
+                runCatching {
+                    engine.clearDtcs()
+                    _dtcs.value = engine.scanDtcs().map { it.toUi() }
+                    _readiness.value = runCatching { engine.readReadiness().toUi() }.getOrNull()
+                    _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
+                }
             }
         }
     }
@@ -872,13 +970,31 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         scope.cancel()
     }
 
+    private fun wrapTransport(transport: ObdTransport): FfiTransportAdapter =
+        FfiTransportAdapter(
+            transport = transport,
+            onLatencyMs = { latency -> lastLinkLatencyMs = latency },
+            onError = { linkErrorCount += 1u },
+        )
+
     private class FfiTransportAdapter(
         private val transport: ObdTransport,
+        private val onLatencyMs: (UInt) -> Unit,
+        private val onError: () -> Unit,
     ) : FfiTransport {
         override fun sendCommand(cmd: String): String = runBlocking {
-            transport.sendCommand(cmd).getOrElse { err ->
-                throw FfiException.Message(err.message ?: "Transport command failed")
-            }
+            val startMs = SystemClock.elapsedRealtime()
+            transport.sendCommand(cmd).fold(
+                onSuccess = { response ->
+                    val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+                    onLatencyMs(elapsed.coerceAtMost(UInt.MAX_VALUE.toLong()).toUInt())
+                    response
+                },
+                onFailure = { err ->
+                    onError()
+                    throw FfiException.Message(err.message ?: "Transport command failed")
+                },
+            )
         }
     }
 
@@ -1085,24 +1201,22 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         val kind = FfiServiceRoutineKind.entries.find { it.name == routineId } ?: return
         scope.launch {
             val isSim = _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR
-            val liveVoltage = synchronized(latestPidValues) { latestPidValues[0x42] }
-                ?: _sensors.value.find { it.pid == 0x42 }?.value
-                ?: 0.0
-            val liveRpm = synchronized(latestPidValues) { latestPidValues[0x0C] }
-                ?: _sensors.value.find { it.pid == 0x0C }?.value
-                ?: 0.0
+            val liveVoltage = synchronized(latestPidValues) { latestPidValues[0x42] } ?: Double.NaN
+            val liveRpm = synchronized(latestPidValues) { latestPidValues[0x0C] } ?: Double.NaN
             val voltage = if (isSim && simulateKoeo) 12.6 else liveVoltage
             val rpm = if (isSim && simulateKoeo) 0.0 else liveRpm
 
-            val outcome = runCatching {
-                engine.runServiceRoutine(kind, voltage, rpm).toUi()
-            }.getOrElse { err ->
-                ServiceRoutineOutcomeUi(
-                    routineName = routineId,
-                    routineIdHex = "0x----",
-                    succeeded = false,
-                    message = err.message ?: "Unable to run service routine",
-                )
+            val outcome = withExclusiveBus {
+                runCatching {
+                    engine.runServiceRoutine(kind, voltage, rpm).toUi()
+                }.getOrElse { err ->
+                    ServiceRoutineOutcomeUi(
+                        routineName = routineId,
+                        routineIdHex = "0x----",
+                        succeeded = false,
+                        message = err.message ?: "Unable to run service routine",
+                    )
+                }
             }
             _lastRoutineOutcome.value = outcome
         }
@@ -1113,28 +1227,27 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         if (isSim && simulateSafeBench) {
             return Triple(13.2, 0.0, 0.0)
         }
-        val voltage = synchronized(latestPidValues) { latestPidValues[0x42] }
-            ?: _sensors.value.find { it.pid == 0x42 }?.value
-            ?: 0.0
-        val rpm = synchronized(latestPidValues) { latestPidValues[0x0C] }
-            ?: _sensors.value.find { it.pid == 0x0C }?.value
-            ?: 0.0
-        val speed = synchronized(latestPidValues) { latestPidValues[0x0D] }
-            ?: _sensors.value.find { it.pid == 0x0D }?.value
-            ?: 0.0
-        return Triple(voltage, rpm, speed)
+        return synchronized(latestPidValues) {
+            Triple(
+                latestPidValues[0x42] ?: Double.NaN,
+                latestPidValues[0x0C] ?: Double.NaN,
+                latestPidValues[0x0D] ?: Double.NaN,
+            )
+        }
     }
 
     fun refreshFlashPreflight(userAcknowledged: Boolean, simulateSafeBench: Boolean = false) {
         val (voltage, rpm, speed) = resolveFlashTelemetry(simulateSafeBench)
-        val latencyMs = if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) 8u else 25u
+        val isSim = _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR
+        val latencyMs = if (isSim) 8u else lastLinkLatencyMs
+        val errors = if (isSim) 0u else linkErrorCount
         _flashPreflight.value = engine.evaluateFlashPreflight(
             medium = activeTransportMedium,
             batteryVoltageV = voltage,
             engineRpm = rpm,
             vehicleSpeedKmh = speed,
             linkLatencyMs = latencyMs,
-            linkErrorCount = 0u,
+            linkErrorCount = errors,
             userAcknowledged = userAcknowledged,
         ).toUi()
     }
@@ -1156,25 +1269,29 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     ) {
         scope.launch {
             val (voltage, rpm, speed) = resolveFlashTelemetry(simulateSafeBench)
-            val latencyMs = if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) 8u else 25u
-            val result = runCatching {
-                val b = engine.backupStockRom(
-                    medium = activeTransportMedium,
-                    batteryVoltageV = voltage,
-                    engineRpm = rpm,
-                    vehicleSpeedKmh = speed,
-                    linkLatencyMs = latencyMs,
-                    linkErrorCount = 0u,
-                    userAcknowledged = userAcknowledged,
-                )
-                StockBackupUi(
-                    profileId = b.profileId,
-                    startAddressHex = String.format(java.util.Locale.US, "0x%08X", b.startAddress.toLong() and 0xFFFFFFFFL),
-                    sizeBytes = b.data.size,
-                    checksumHex = String.format(java.util.Locale.US, "0x%08X", b.checksum.toLong() and 0xFFFFFFFFL),
-                    data = b.data,
-                    auditLog = b.auditLog.map { it.toUi() },
-                )
+            val isSim = _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR
+            val latencyMs = if (isSim) 8u else lastLinkLatencyMs
+            val errors = if (isSim) 0u else linkErrorCount
+            val result = withExclusiveBus {
+                runCatching {
+                    val b = engine.backupStockRom(
+                        medium = activeTransportMedium,
+                        batteryVoltageV = voltage,
+                        engineRpm = rpm,
+                        vehicleSpeedKmh = speed,
+                        linkLatencyMs = latencyMs,
+                        linkErrorCount = errors,
+                        userAcknowledged = userAcknowledged,
+                    )
+                    StockBackupUi(
+                        profileId = b.profileId,
+                        startAddressHex = String.format(java.util.Locale.US, "0x%08X", b.startAddress.toLong() and 0xFFFFFFFFL),
+                        sizeBytes = b.data.size,
+                        checksumHex = String.format(java.util.Locale.US, "0x%08X", b.checksum.toLong() and 0xFFFFFFFFL),
+                        data = b.data,
+                        auditLog = b.auditLog.map { it.toUi() },
+                    )
+                }
             }
             result.getOrNull()?.let { _stockBackup.value = it }
             withContext(Dispatchers.Main) { onDone(result) }
@@ -1189,18 +1306,22 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     ) {
         scope.launch {
             val (voltage, rpm, speed) = resolveFlashTelemetry(simulateSafeBench)
-            val latencyMs = if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) 8u else 25u
-            val result = runCatching {
-                engine.flashCalibrationImage(
-                    image = image,
-                    medium = activeTransportMedium,
-                    batteryVoltageV = voltage,
-                    engineRpm = rpm,
-                    vehicleSpeedKmh = speed,
-                    linkLatencyMs = latencyMs,
-                    linkErrorCount = 0u,
-                    userAcknowledged = userAcknowledged,
-                ).toUi()
+            val isSim = _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR
+            val latencyMs = if (isSim) 8u else lastLinkLatencyMs
+            val errors = if (isSim) 0u else linkErrorCount
+            val result = withExclusiveBus {
+                runCatching {
+                    engine.flashCalibrationImage(
+                        image = image,
+                        medium = activeTransportMedium,
+                        batteryVoltageV = voltage,
+                        engineRpm = rpm,
+                        vehicleSpeedKmh = speed,
+                        linkLatencyMs = latencyMs,
+                        linkErrorCount = errors,
+                        userAcknowledged = userAcknowledged,
+                    ).toUi()
+                }
             }
             result.getOrNull()?.let { _lastFlashOutcome.value = it }
             withContext(Dispatchers.Main) { onDone(result) }
@@ -1214,17 +1335,21 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     ) {
         scope.launch {
             val (voltage, rpm, speed) = resolveFlashTelemetry(simulateSafeBench)
-            val latencyMs = if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) 8u else 25u
-            val result = runCatching {
-                engine.restoreStockBackup(
-                    medium = activeTransportMedium,
-                    batteryVoltageV = voltage,
-                    engineRpm = rpm,
-                    vehicleSpeedKmh = speed,
-                    linkLatencyMs = latencyMs,
-                    linkErrorCount = 0u,
-                    userAcknowledged = userAcknowledged,
-                ).toUi()
+            val isSim = _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR
+            val latencyMs = if (isSim) 8u else lastLinkLatencyMs
+            val errors = if (isSim) 0u else linkErrorCount
+            val result = withExclusiveBus {
+                runCatching {
+                    engine.restoreStockBackup(
+                        medium = activeTransportMedium,
+                        batteryVoltageV = voltage,
+                        engineRpm = rpm,
+                        vehicleSpeedKmh = speed,
+                        linkLatencyMs = latencyMs,
+                        linkErrorCount = errors,
+                        userAcknowledged = userAcknowledged,
+                    ).toUi()
+                }
             }
             result.getOrNull()?.let { _lastFlashOutcome.value = it }
             withContext(Dispatchers.Main) { onDone(result) }
@@ -1239,6 +1364,161 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         }
         recomputeSensorWarnings()
     }
+
+    fun scanAllModules() {
+        if (_isScanningModules.value) return
+        scope.launch {
+            _isScanningModules.value = true
+            try {
+                val results = withExclusiveBus {
+                    runCatching { engine.scanAllModules().map { it.toUi() } }.getOrDefault(emptyList())
+                }
+                _moduleScanResults.value = results
+            } finally {
+                _isScanningModules.value = false
+            }
+        }
+    }
+
+    fun refreshOemPids(oemOverride: String? = null) {
+        scope.launch {
+            val readings = withExclusiveBus {
+                runCatching { engine.readOemPids(oemOverride).map { it.toUi() } }.getOrDefault(emptyList())
+            }
+            _oemPidReadings.value = readings
+        }
+    }
+
+    fun updateTripConfig(config: TripConfigUi) {
+        _tripConfig.value = config
+        garageRepo?.saveTripConfig(config)
+        engine.configureTrip(config.toFfi())
+        _tripSnapshot.value = engine.tripSnapshot().toUi()
+    }
+
+    fun startNewTrip() {
+        tripStartedAtWallMs = System.currentTimeMillis()
+        engine.startTrip(SystemClock.elapsedRealtime().toULong())
+        _tripSnapshot.value = engine.tripSnapshot().toUi()
+    }
+
+    fun saveAndResetTrip(): SavedTripUi? {
+        val snap = engine.tripSnapshot().toUi()
+        val nowWall = System.currentTimeMillis()
+        var saved: SavedTripUi? = null
+        if (snap.durationSec > 0.0 || snap.distanceKm > 0.0) {
+            val entry = SavedTripUi(
+                id = nowWall,
+                vin = _vin.value,
+                startedAtMs = if (tripStartedAtWallMs > 0L) tripStartedAtWallMs else nowWall,
+                endedAtMs = nowWall,
+                distanceKm = snap.distanceKm,
+                durationSec = snap.durationSec,
+                fuelUsedL = snap.fuelUsedL,
+                avgLPer100Km = snap.avgLPer100Km,
+                avgMpgUs = snap.avgMpgUs,
+                tripCost = snap.tripCost,
+            )
+            saved = entry
+            _savedTrips.value = garageRepo?.saveTrip(entry) ?: (listOf(entry) + _savedTrips.value)
+        }
+        startNewTrip()
+        return saved
+    }
+
+    fun deleteSavedTrip(tripId: Long) {
+        _savedTrips.value = garageRepo?.deleteTrip(tripId)
+            ?: _savedTrips.value.filterNot { it.id == tripId }
+    }
+
+    fun buildTripHistoryCsv(): String {
+        val sb = StringBuilder()
+        sb.append("vin,started_at_ms,ended_at_ms,distance_km,duration_sec,fuel_used_l,avg_l_per_100km,avg_mpg_us,trip_cost\n")
+        for (t in _savedTrips.value) {
+            val l100 = t.avgLPer100Km?.let { String.format(java.util.Locale.US, "%.2f", it) }.orEmpty()
+            val mpg = t.avgMpgUs?.let { String.format(java.util.Locale.US, "%.2f", it) }.orEmpty()
+            sb.append(
+                String.format(
+                    java.util.Locale.US,
+                    "%s,%d,%d,%.3f,%.1f,%.3f,%s,%s,%.2f\n",
+                    t.vin,
+                    t.startedAtMs,
+                    t.endedAtMs,
+                    t.distanceKm,
+                    t.durationSec,
+                    t.fuelUsedL,
+                    l100,
+                    mpg,
+                    t.tripCost,
+                ),
+            )
+        }
+        return sb.toString()
+    }
+
+    private fun FfiOemPidReading.toUi(): OemPidReadingUi = OemPidReadingUi(
+        oemName = oemName,
+        didHex = String.format(java.util.Locale.US, "0x%04X", did.toInt() and 0xFFFF),
+        shortName = shortName,
+        plainName = plainName,
+        value = value,
+        unit = unit,
+        ecuHeader = ecuHeader,
+        isWarning = isWarning,
+    )
+
+    private fun FfiModuleScanResult.toUi(): ModuleScanResultUi = ModuleScanResultUi(
+        txHeaderHex = String.format(java.util.Locale.US, "0x%03X", txHeader.toInt() and 0xFFF),
+        rxHeaderHex = String.format(java.util.Locale.US, "0x%03X", rxHeader.toInt() and 0xFFF),
+        shortName = shortName,
+        name = name,
+        responding = responding,
+        dtcs = dtcs.map { d ->
+            ModuleDtcUi(
+                code = d.code,
+                statusMask = d.statusMask.toInt() and 0xFF,
+                active = d.active,
+                pending = d.pending,
+            )
+        },
+    )
+
+    private fun TripConfigUi.toFfi(): FfiTripConfig = FfiTripConfig(
+        fuelType = when (fuelType) {
+            FuelTypeUi.GASOLINE -> FfiFuelType.GASOLINE
+            FuelTypeUi.DIESEL -> FfiFuelType.DIESEL
+            FuelTypeUi.E85 -> FfiFuelType.E85
+        },
+        fuelPricePerLiter = fuelPricePerLiter,
+        engineDisplacementL = engineDisplacementL,
+        volumetricEfficiency = volumetricEfficiency,
+    )
+
+    private fun FfiTripSnapshot.toUi(): TripSnapshotUi = TripSnapshotUi(
+        active = active,
+        distanceKm = distanceKm,
+        durationSec = durationSec,
+        fuelUsedL = fuelUsedL,
+        instantLPerHour = instantLPerHour,
+        instantLPer100Km = instantLPer100km,
+        avgLPer100Km = avgLPer100km,
+        avgMpgUs = avgMpgUs,
+        avgSpeedKmh = avgSpeedKmh,
+        tripCost = tripCost,
+        usedMafFallback = usedMafFallback,
+    )
+
+    private fun FfiLinkTuningStats.toUi(): LinkTuningUi = LinkTuningUi(
+        sampleCount = sampleCount.toInt(),
+        avgRttMs = avgRttMs,
+        maxRttMs = maxRttMs?.toLong(),
+        fastIntervalMs = fastIntervalMs.toLong(),
+        mediumIntervalMs = mediumIntervalMs.toLong(),
+        slowIntervalMs = slowIntervalMs.toLong(),
+        recommendedBatchSize = recommendedBatchSize.toInt(),
+        isStnAdapter = isStnAdapter,
+        stnStpxEnabled = stnStpxEnabled,
+    )
 
     private fun recomputeSensorWarnings() {
         _sensors.value = _sensors.value.map { s ->

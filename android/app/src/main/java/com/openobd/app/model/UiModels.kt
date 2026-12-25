@@ -276,3 +276,82 @@ data class FlashOutcomeUi(
     val checksumHex: String,
     val auditLog: List<FlashAuditUi>,
 )
+
+data class OemPidReadingUi(
+    val oemName: String,
+    val didHex: String,
+    val shortName: String,
+    val plainName: String,
+    val value: Double,
+    val unit: String,
+    val ecuHeader: String,
+    val isWarning: Boolean,
+)
+
+data class ModuleDtcUi(
+    val code: String,
+    val statusMask: Int,
+    val active: Boolean,
+    val pending: Boolean,
+)
+
+data class ModuleScanResultUi(
+    val txHeaderHex: String,
+    val rxHeaderHex: String,
+    val shortName: String,
+    val name: String,
+    val responding: Boolean,
+    val dtcs: List<ModuleDtcUi>,
+)
+
+enum class FuelTypeUi(val label: String) {
+    GASOLINE("Gasoline"),
+    DIESEL("Diesel"),
+    E85("E85"),
+}
+
+data class TripConfigUi(
+    val fuelType: FuelTypeUi = FuelTypeUi.GASOLINE,
+    val fuelPricePerLiter: Double = 1.75,
+    val engineDisplacementL: Double = 2.0,
+    val volumetricEfficiency: Double = 0.85,
+)
+
+data class TripSnapshotUi(
+    val active: Boolean = false,
+    val distanceKm: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val fuelUsedL: Double = 0.0,
+    val instantLPerHour: Double = 0.0,
+    val instantLPer100Km: Double? = null,
+    val avgLPer100Km: Double? = null,
+    val avgMpgUs: Double? = null,
+    val avgSpeedKmh: Double = 0.0,
+    val tripCost: Double = 0.0,
+    val usedMafFallback: Boolean = false,
+)
+
+data class SavedTripUi(
+    val id: Long,
+    val vin: String,
+    val startedAtMs: Long,
+    val endedAtMs: Long,
+    val distanceKm: Double,
+    val durationSec: Double,
+    val fuelUsedL: Double,
+    val avgLPer100Km: Double?,
+    val avgMpgUs: Double?,
+    val tripCost: Double,
+)
+
+data class LinkTuningUi(
+    val sampleCount: Int = 0,
+    val avgRttMs: Double? = null,
+    val maxRttMs: Long? = null,
+    val fastIntervalMs: Long = 50,
+    val mediumIntervalMs: Long = 250,
+    val slowIntervalMs: Long = 2000,
+    val recommendedBatchSize: Int = 6,
+    val isStnAdapter: Boolean = false,
+    val stnStpxEnabled: Boolean = false,
+)

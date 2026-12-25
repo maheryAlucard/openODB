@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -64,7 +65,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.model.AlertThresholdUi
+import com.openobd.app.model.FuelTypeUi
 import com.openobd.app.model.LiveSensorUi
+import com.openobd.app.model.TripConfigUi
 import java.util.Locale
 
 private enum class LiveViewMode {
@@ -80,11 +83,25 @@ fun LiveDashboardScreen(
 ) {
     val sensors by bridge.sensors.collectAsState()
     val thresholds by bridge.alertThresholds.collectAsState()
+    val tripSnapshot by bridge.tripSnapshot.collectAsState()
+    val tripConfig by bridge.tripConfig.collectAsState()
+    val oemName by bridge.oemName.collectAsState()
+    val oemPidReadings by bridge.oemPidReadings.collectAsState()
+    val linkTuning by bridge.linkTuning.collectAsState()
     var viewMode by remember { mutableStateOf(LiveViewMode.CHARTS) }
     var hudMirror by remember { mutableStateOf(false) }
     var editingSensor by remember { mutableStateOf<LiveSensorUi?>(null) }
     var minInput by remember { mutableStateOf("") }
     var maxInput by remember { mutableStateOf("") }
+    var showTripSettings by remember { mutableStateOf(false) }
+    var priceInput by remember(tripConfig.fuelPricePerLiter) {
+        mutableStateOf(String.format(Locale.US, "%.2f", tripConfig.fuelPricePerLiter))
+    }
+    var dispInput by remember(tripConfig.engineDisplacementL) {
+        mutableStateOf(String.format(Locale.US, "%.1f", tripConfig.engineDisplacementL))
+    }
+    var selectedFuel by remember(tripConfig.fuelType) { mutableStateOf(tripConfig.fuelType) }
+    var selectedOemOverride by remember { mutableStateOf<String?>(null) }
 
     val view = LocalView.current
     val activity = LocalContext.current.findActivity()
@@ -113,6 +130,66 @@ fun LiveDashboardScreen(
                 }
             }
         }
+    }
+
+    if (showTripSettings) {
+        AlertDialog(
+            onDismissRequest = { showTripSettings = false },
+            title = { Text("Trip & Fuel Settings") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FuelTypeUi.entries.forEach { fuel ->
+                            FilterChip(
+                                selected = selectedFuel == fuel,
+                                onClick = { selectedFuel = fuel },
+                                label = { Text(fuel.label) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = priceInput,
+                        onValueChange = { priceInput = it },
+                        label = { Text("Fuel price / L") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = dispInput,
+                        onValueChange = { dispInput = it },
+                        label = { Text("Engine displacement (L)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        bridge.updateTripConfig(
+                            TripConfigUi(
+                                fuelType = selectedFuel,
+                                fuelPricePerLiter = priceInput.toDoubleOrNull()?.coerceAtLeast(0.0)
+                                    ?: tripConfig.fuelPricePerLiter,
+                                engineDisplacementL = dispInput.toDoubleOrNull()?.coerceAtLeast(0.5)
+                                    ?: tripConfig.engineDisplacementL,
+                                volumetricEfficiency = tripConfig.volumetricEfficiency,
+                            ),
+                        )
+                        showTripSettings = false
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTripSettings = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (editingSensor != null) {
@@ -310,7 +387,154 @@ fun LiveDashboardScreen(
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(key = "trip_computer") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Trip Computer · ${tripConfig.fuelType.label}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row {
+                                    TextButton(onClick = { showTripSettings = true }) { Text("Fuel") }
+                                    TextButton(onClick = { bridge.saveAndResetTrip() }) { Text("Save & Reset") }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = tripSnapshot.instantLPer100Km?.let {
+                                        String.format(Locale.US, "%.1f L/100km", it)
+                                    } ?: String.format(Locale.US, "%.1f L/h", tripSnapshot.instantLPerHour),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "%.2f km · %.2f L · $%.2f",
+                                        tripSnapshot.distanceKm,
+                                        tripSnapshot.fuelUsedL,
+                                        tripSnapshot.tripCost,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            val avgText = tripSnapshot.avgLPer100Km?.let { l100 ->
+                                val mpg = tripSnapshot.avgMpgUs ?: 0.0
+                                String.format(Locale.US, "Avg %.1f L/100km (%.1f MPG)", l100, mpg)
+                            } ?: "Avg pending distance…"
+                            val rttText = linkTuning.avgRttMs?.let { rtt ->
+                                String.format(
+                                    Locale.US,
+                                    "Link %.0f ms · batch %d",
+                                    rtt,
+                                    linkTuning.recommendedBatchSize,
+                                )
+                            } ?: "Link tuning…"
+                            Text(
+                                text = "$avgText · $rttText${if (tripSnapshot.usedMafFallback) " · MAP est." else ""}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
                 items(sensors, key = { it.pid }) { s -> renderSensorCard(s) }
+
+                item(key = "oem_mode22") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "OEM Mode 22 · ${oemName ?: "Auto"}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                TextButton(onClick = { bridge.refreshOemPids(selectedOemOverride) }) {
+                                    Text("Refresh")
+                                }
+                            }
+                            val oemChoices = listOf(
+                                null to "Auto",
+                                "vag" to "VAG",
+                                "bmw" to "BMW",
+                                "toyota" to "Toyota",
+                                "gm" to "GM",
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(oemChoices) { (key, label) ->
+                                    FilterChip(
+                                        selected = selectedOemOverride == key,
+                                        onClick = {
+                                            selectedOemOverride = key
+                                            bridge.refreshOemPids(key)
+                                        },
+                                        label = { Text(label) },
+                                    )
+                                }
+                            }
+                            if (oemPidReadings.isEmpty()) {
+                                Text(
+                                    text = "Select an OEM pack (VAG, BMW, Toyota, GM) or connect a supported VIN.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                oemPidReadings.forEach { r ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(r.plainName, style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                text = "${r.ecuHeader} · ${r.didHex} · ${r.shortName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f %s", r.value, r.unit),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (r.isWarning) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

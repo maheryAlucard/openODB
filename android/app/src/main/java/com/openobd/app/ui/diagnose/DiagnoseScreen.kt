@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.ui.components.ActionResultBanner
 import java.util.Locale
 
 @Composable
@@ -45,7 +46,10 @@ fun DiagnoseScreen(
     val dtcs by bridge.dtcs.collectAsState()
     val freezeFrame by bridge.freezeFrame.collectAsState()
     val mode06Tests by bridge.mode06Tests.collectAsState()
+    val moduleScanResults by bridge.moduleScanResults.collectAsState()
+    val isScanningModules by bridge.isScanningModules.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
+    var clearBanner by remember { mutableStateOf<String?>(null) }
 
     if (confirmClear) {
         AlertDialog(
@@ -60,6 +64,7 @@ fun DiagnoseScreen(
                 Button(
                     onClick = {
                         bridge.clearActiveAndPendingDtcs()
+                        clearBanner = "Fault codes cleared. Readiness monitors have been reset."
                         confirmClear = false
                     },
                 ) {
@@ -90,14 +95,32 @@ fun DiagnoseScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 IconButton(onClick = onOpenFinder) {
                     Icon(Icons.Outlined.Search, contentDescription = "Smart Finder")
+                }
+                OutlinedButton(
+                    onClick = { bridge.scanAllModules() },
+                    enabled = !isScanningModules,
+                ) {
+                    Text(if (isScanningModules) "Scanning…" else "Scan All")
                 }
                 OutlinedButton(onClick = { confirmClear = true }) {
                     Text("Clear")
                 }
             }
+        }
+
+        clearBanner?.let { msg ->
+            ActionResultBanner(
+                title = "Codes Cleared",
+                message = msg,
+                isError = false,
+                onDismiss = { clearBanner = null },
+            )
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -189,6 +212,91 @@ fun DiagnoseScreen(
                         if (dtc.relatedPids.isNotEmpty()) {
                             TextButton(onClick = onOpenLive) {
                                 Text("Monitor Related Live Sensors →")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (moduleScanResults.isNotEmpty()) {
+                item(key = "module_scan_report") {
+                    val respondingCount = moduleScanResults.count { it.responding }
+                    val totalModuleDtcs = moduleScanResults.sumOf { it.dtcs.size }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Full-Vehicle Module Scan",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text("$respondingCount/${moduleScanResults.size} ECUs · $totalModuleDtcs DTC") },
+                                )
+                            }
+                            moduleScanResults.forEach { mod ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${mod.shortName} (${mod.txHeaderHex}) · ${mod.name}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            text = if (!mod.responding) {
+                                                "No response"
+                                            } else if (mod.dtcs.isEmpty()) {
+                                                "OK — no fault codes"
+                                            } else {
+                                                mod.dtcs.joinToString(" · ") { d ->
+                                                    val tag = when {
+                                                        d.active -> "Active"
+                                                        d.pending -> "Pending"
+                                                        else -> "Stored"
+                                                    }
+                                                    "${d.code} ($tag)"
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (mod.dtcs.isNotEmpty()) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                    Text(
+                                        text = when {
+                                            !mod.responding -> "OFF"
+                                            mod.dtcs.isEmpty() -> "OK"
+                                            else -> "${mod.dtcs.size} DTC"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            !mod.responding -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            mod.dtcs.isEmpty() -> MaterialTheme.colorScheme.secondary
+                                            else -> MaterialTheme.colorScheme.error
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

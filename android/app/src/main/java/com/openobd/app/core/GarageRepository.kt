@@ -1,6 +1,9 @@
 package com.openobd.app.core
 
 import android.content.Context
+import com.openobd.app.model.FuelTypeUi
+import com.openobd.app.model.SavedTripUi
+import com.openobd.app.model.TripConfigUi
 import com.openobd.app.model.VehicleDynamicsUi
 import com.openobd.app.model.VehicleProfileUi
 import com.openobd.app.model.WebhookConfigUi
@@ -206,6 +209,91 @@ class GarageRepository(context: Context) {
         prefs.edit().putString(KEY_VEHICLE_DYNAMICS, obj.toString()).apply()
     }
 
+    fun loadTripConfig(): TripConfigUi {
+        val raw = prefs.getString(KEY_TRIP_CONFIG, null) ?: return TripConfigUi()
+        return runCatching {
+            val obj = JSONObject(raw)
+            TripConfigUi(
+                fuelType = runCatching {
+                    FuelTypeUi.valueOf(obj.optString("fuelType", FuelTypeUi.GASOLINE.name))
+                }.getOrDefault(FuelTypeUi.GASOLINE),
+                fuelPricePerLiter = obj.optDouble("fuelPricePerLiter", 1.75),
+                engineDisplacementL = obj.optDouble("engineDisplacementL", 2.0),
+                volumetricEfficiency = obj.optDouble("volumetricEfficiency", 0.85),
+            )
+        }.getOrDefault(TripConfigUi())
+    }
+
+    fun saveTripConfig(config: TripConfigUi) {
+        val obj = JSONObject().apply {
+            put("fuelType", config.fuelType.name)
+            put("fuelPricePerLiter", config.fuelPricePerLiter)
+            put("engineDisplacementL", config.engineDisplacementL)
+            put("volumetricEfficiency", config.volumetricEfficiency)
+        }
+        prefs.edit().putString(KEY_TRIP_CONFIG, obj.toString()).apply()
+    }
+
+    fun loadTrips(vinFilter: String? = null): List<SavedTripUi> {
+        val raw = prefs.getString(KEY_SAVED_TRIPS, null) ?: return emptyList()
+        val all = runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        SavedTripUi(
+                            id = o.getLong("id"),
+                            vin = o.optString("vin", "UNKNOWN"),
+                            startedAtMs = o.optLong("startedAtMs", 0L),
+                            endedAtMs = o.optLong("endedAtMs", 0L),
+                            distanceKm = o.optDouble("distanceKm", 0.0),
+                            durationSec = o.optDouble("durationSec", 0.0),
+                            fuelUsedL = o.optDouble("fuelUsedL", 0.0),
+                            avgLPer100Km = if (o.isNull("avgLPer100Km")) null else o.optDouble("avgLPer100Km"),
+                            avgMpgUs = if (o.isNull("avgMpgUs")) null else o.optDouble("avgMpgUs"),
+                            tripCost = o.optDouble("tripCost", 0.0),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+        return if (vinFilter.isNullOrBlank()) all else all.filter { it.vin == vinFilter }
+    }
+
+    fun saveTrip(trip: SavedTripUi): List<SavedTripUi> {
+        val updated = (listOf(trip) + loadTrips()).take(MAX_SAVED_TRIPS)
+        persistTrips(updated)
+        return updated
+    }
+
+    fun deleteTrip(tripId: Long): List<SavedTripUi> {
+        val updated = loadTrips().filterNot { it.id == tripId }
+        persistTrips(updated)
+        return updated
+    }
+
+    private fun persistTrips(trips: List<SavedTripUi>) {
+        val arr = JSONArray()
+        for (t in trips) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("vin", t.vin)
+                    put("startedAtMs", t.startedAtMs)
+                    put("endedAtMs", t.endedAtMs)
+                    put("distanceKm", t.distanceKm)
+                    put("durationSec", t.durationSec)
+                    put("fuelUsedL", t.fuelUsedL)
+                    if (t.avgLPer100Km != null) put("avgLPer100Km", t.avgLPer100Km) else put("avgLPer100Km", JSONObject.NULL)
+                    if (t.avgMpgUs != null) put("avgMpgUs", t.avgMpgUs) else put("avgMpgUs", JSONObject.NULL)
+                    put("tripCost", t.tripCost)
+                },
+            )
+        }
+        prefs.edit().putString(KEY_SAVED_TRIPS, arr.toString()).apply()
+    }
+
     private fun loadStringList(key: String): List<String> {
         val raw = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
@@ -242,6 +330,9 @@ class GarageRepository(context: Context) {
         private const val KEY_PINNED_SHORTCUTS = "pinned_shortcuts"
         private const val KEY_WEBHOOK_CONFIG = "webhook_config"
         private const val KEY_VEHICLE_DYNAMICS = "vehicle_dynamics_v1"
+        private const val KEY_TRIP_CONFIG = "trip_config_v1"
+        private const val KEY_SAVED_TRIPS = "saved_trips_v1"
+        private const val MAX_SAVED_TRIPS = 50
         private const val MAX_RECENT_SEARCHES = 8
     }
 }
