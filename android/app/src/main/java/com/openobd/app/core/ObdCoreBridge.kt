@@ -11,6 +11,7 @@ import com.openobd.app.core.transport.UsbSerialTransport
 import com.openobd.app.core.transport.WifiTcpTransport
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
+import com.openobd.app.model.DtcHistoryItemUi
 import com.openobd.app.model.DtcUi
 import com.openobd.app.model.FreezeFrameUi
 import com.openobd.app.model.GuidedCheckUi
@@ -20,10 +21,12 @@ import com.openobd.app.model.PairedDeviceUi
 import com.openobd.app.model.ReadinessUi
 import com.openobd.app.model.RecordedRow
 import com.openobd.app.model.RecordingStateUi
+import com.openobd.app.model.SavedSessionUi
 import com.openobd.app.model.SearchCategory
 import com.openobd.app.model.SimScenarioUi
 import com.openobd.app.model.SmartFinderResult
 import com.openobd.app.model.VehicleProfileUi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +39,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import uniffi.obd_ffi.FfiDtcReport
 import uniffi.obd_ffi.FfiDtcSeverity
 import uniffi.obd_ffi.FfiDtcStatus
@@ -55,9 +60,13 @@ import uniffi.obd_ffi.ObdEngineHandle
 class ObdCoreBridge(private val appContext: Context? = null) {
     private val engine: ObdEngineHandle = ObdEngineHandle()
     private val garageRepo: GarageRepository? = appContext?.let { GarageRepository(it) }
+    private val sessionDb: SessionDatabase? = appContext?.let { SessionDatabase(it) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
     private var activeExternalTransport: ObdTransport? = null
+    private var activeAdapterFactory: (() -> ObdTransport)? = null
+    private var activeAdapterLabel: String? = null
+    private var activeSessionId: Long? = null
 
     private val _connectionStatus = MutableStateFlow(ConnectionStatus.DISCONNECTED)
     val connectionStatus: StateFlow<ConnectionStatus> = _connectionStatus.asStateFlow()
@@ -110,6 +119,12 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     )
     val savedVehicles: StateFlow<List<VehicleProfileUi>> = _savedVehicles.asStateFlow()
 
+    private val _savedSessions = MutableStateFlow(sessionDb?.listRecentSessions().orEmpty())
+    val savedSessions: StateFlow<List<SavedSessionUi>> = _savedSessions.asStateFlow()
+
+    private val _dtcHistory = MutableStateFlow(sessionDb?.listDtcHistory().orEmpty())
+    val dtcHistory: StateFlow<List<DtcHistoryItemUi>> = _dtcHistory.asStateFlow()
+
     private val recordedRows = mutableListOf<RecordedRow>()
 
     val guidedChecks: List<GuidedCheckUi> = engine.guidedChecks().map { c ->
@@ -152,7 +167,8 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     fun toggleSimulatorConnection() {
         if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR ||
             _connectionStatus.value == ConnectionStatus.CONNECTED_ADAPTER ||
-            _connectionStatus.value == ConnectionStatus.CONNECTING
+            _connectionStatus.value == ConnectionStatus.CONNECTING ||
+            _connectionStatus.value == ConnectionStatus.RECONNECTING
         ) {
             disconnect()
             return
@@ -170,31 +186,34 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     fun connectWifi(host: String = "192.168.0.10", port: Int = 35000) {
         val trimmed = host.trim()
         connectExternalTransport(
-            WifiTcpTransport(host = trimmed, port = port),
-            LastAdapterConfig(AdapterKind.WIFI, trimmed, port, "Wi-Fi $trimmed:$port"),
+            transportFactory = { WifiTcpTransport(host = trimmed, port = port) },
+            adapterConfig = LastAdapterConfig(AdapterKind.WIFI, trimmed, port, "Wi-Fi $trimmed:$port"),
         )
     }
 
     fun connectBluetooth(context: Context, address: String) {
         val addr = address.trim().uppercase()
+        val ctx = context.applicationContext
         connectExternalTransport(
-            BluetoothClassicTransport(context.applicationContext, addr),
-            LastAdapterConfig(AdapterKind.BT_CLASSIC, addr, label = "BT $addr"),
+            transportFactory = { BluetoothClassicTransport(ctx, addr) },
+            adapterConfig = LastAdapterConfig(AdapterKind.BT_CLASSIC, addr, label = "BT $addr"),
         )
     }
 
     fun connectBle(context: Context, address: String) {
         val addr = address.trim().uppercase()
+        val ctx = context.applicationContext
         connectExternalTransport(
-            BleTransport(context.applicationContext, addr),
-            LastAdapterConfig(AdapterKind.BLE, addr, label = "BLE $addr"),
+            transportFactory = { BleTransport(ctx, addr) },
+            adapterConfig = LastAdapterConfig(AdapterKind.BLE, addr, label = "BLE $addr"),
         )
     }
 
     fun connectUsb(context: Context) {
+        val ctx = context.applicationContext
         connectExternalTransport(
-            UsbSerialTransport(context.applicationContext),
-            LastAdapterConfig(AdapterKind.USB, label = "USB Serial Cable"),
+            transportFactory = { UsbSerialTransport(ctx) },
+            adapterConfig = LastAdapterConfig(AdapterKind.USB, label = "USB Serial Cable"),
         )
     }
 
@@ -215,28 +234,34 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     }.getOrDefault(emptyList())
 
     private fun connectExternalTransport(
-        transport: ObdTransport,
+        transportFactory: () -> ObdTransport,
         adapterConfig: LastAdapterConfig,
     ) {
         pollJob?.cancel()
         pollJob = null
         _lastError.value = null
         _connectionStatus.value = ConnectionStatus.CONNECTING
-        _activeTransportName.value = transport.name
+        val initialTransport = transportFactory()
+        _activeTransportName.value = initialTransport.name
+        activeAdapterFactory = transportFactory
+        activeAdapterLabel = initialTransport.name
 
         scope.launch {
             runCatching {
                 activeExternalTransport?.disconnect()
-                transport.connect().getOrThrow()
-                activeExternalTransport = transport
+                initialTransport.connect().getOrThrow()
+                activeExternalTransport = initialTransport
 
-                val detectedVin = engine.connectExternal(FfiTransportAdapter(transport))
+                val detectedVin = engine.connectExternal(FfiTransportAdapter(initialTransport))
                 garageRepo?.saveLastAdapter(adapterConfig)
                 _lastAdapter.value = adapterConfig
-                finishConnectedSetup(detectedVin, ConnectionStatus.CONNECTED_ADAPTER, transport.name)
+                finishConnectedSetup(detectedVin, ConnectionStatus.CONNECTED_ADAPTER, initialTransport.name)
             }.onFailure { err ->
-                runCatching { transport.disconnect() }
+                if (err is CancellationException) throw err
+                runCatching { initialTransport.disconnect() }
                 activeExternalTransport = null
+                activeAdapterFactory = null
+                activeAdapterLabel = null
                 _lastError.value = err.message ?: "Unable to connect to adapter"
                 _activeTransportName.value = "Connection failed"
                 _connectionStatus.value = ConnectionStatus.ERROR
@@ -247,6 +272,8 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private fun connectScenario(scenario: SimScenarioUi) {
         pollJob?.cancel()
         pollJob = null
+        activeAdapterFactory = null
+        activeAdapterLabel = null
         _lastError.value = null
         _connectionStatus.value = ConnectionStatus.CONNECTING
         _activeTransportName.value = "Virtual ECU"
@@ -287,7 +314,12 @@ class ObdCoreBridge(private val appContext: Context? = null) {
             engine.subscribePid(pid.toUByte(), priority)
         }
 
-        _dtcs.value = runCatching { engine.scanDtcs().map { it.toUi() } }.getOrDefault(emptyList())
+        val scannedDtcs = runCatching { engine.scanDtcs().map { it.toUi() } }.getOrDefault(emptyList())
+        _dtcs.value = scannedDtcs
+        sessionDb?.let { db ->
+            db.recordDtcScan(detectedVin, scannedDtcs, System.currentTimeMillis())
+            _dtcHistory.value = db.listDtcHistory()
+        }
         _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
         _mode06Tests.value = runCatching { engine.readMode06Tests().map { it.toUi() } }.getOrDefault(emptyList())
         _connectionStatus.value = targetStatus
@@ -297,6 +329,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private fun startPollingLoop() {
         pollJob?.cancel()
         pollJob = scope.launch {
+            var consecutiveFailures = 0
             while (
                 isActive && (
                     _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR ||
@@ -304,8 +337,9 @@ class ObdCoreBridge(private val appContext: Context? = null) {
                     )
             ) {
                 val nowMs = SystemClock.elapsedRealtime().toULong()
-                runCatching {
+                try {
                     val readings = engine.pollOnce(nowMs)
+                    consecutiveFailures = 0
                     if (readings.isNotEmpty()) {
                         val readingByPid = readings.associateBy { it.pid.toInt() and 0xFF }
                         val updated = _sensors.value.map { current ->
@@ -329,56 +363,173 @@ class ObdCoreBridge(private val appContext: Context? = null) {
                         _sensors.value = updated
                         recordSnapshotIfActive(nowMs.toLong(), updated)
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    if (_connectionStatus.value == ConnectionStatus.CONNECTED_ADAPTER) {
+                        consecutiveFailures += 1
+                        if (consecutiveFailures >= RECONNECT_FAILURE_THRESHOLD) {
+                            val recovered = attemptAutoReconnectWithBackoff()
+                            if (recovered) {
+                                consecutiveFailures = 0
+                            } else {
+                                return@launch
+                            }
+                        }
+                    }
                 }
                 delay(POLL_TICK_MS)
             }
         }
     }
 
+    private suspend fun attemptAutoReconnectWithBackoff(): Boolean {
+        val factory = activeAdapterFactory ?: return false
+        val label = activeAdapterLabel ?: "Adapter"
+        var delayMs = RECONNECT_BASE_DELAY_MS
+
+        for (attempt in 1..RECONNECT_MAX_ATTEMPTS) {
+            if (!scope.isActive) return false
+            _connectionStatus.value = ConnectionStatus.RECONNECTING
+            _activeTransportName.value = "Reconnecting ($attempt/$RECONNECT_MAX_ATTEMPTS)…"
+            delay(delayMs)
+
+            try {
+                activeExternalTransport?.disconnect()
+                val nextTransport = factory()
+                nextTransport.connect().getOrThrow()
+                engine.connectExternal(FfiTransportAdapter(nextTransport))
+                activeExternalTransport = nextTransport
+                trackedSubscriptions.forEach { (pid, priority) ->
+                    engine.subscribePid(pid.toUByte(), priority)
+                }
+                _lastError.value = null
+                _activeTransportName.value = label
+                _connectionStatus.value = ConnectionStatus.CONNECTED_ADAPTER
+                return true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                activeExternalTransport = null
+                delayMs = (delayMs * 2L).coerceAtMost(RECONNECT_MAX_DELAY_MS)
+            }
+        }
+
+        _lastError.value = "Adapter disconnected after $RECONNECT_MAX_ATTEMPTS reconnect attempts"
+        _activeTransportName.value = "Connection lost"
+        _connectionStatus.value = ConnectionStatus.ERROR
+        return false
+    }
+
     private fun recordSnapshotIfActive(timestampMs: Long, snapshot: List<LiveSensorUi>) {
         if (!_recordingState.value.isRecording) return
+        val values = snapshot.associate { it.shortName to it.value }
         synchronized(recordedRows) {
             if (recordedRows.size >= MAX_RECORDED_ROWS) return
             recordedRows += RecordedRow(
                 timestampMs = timestampMs,
-                values = snapshot.associate { it.shortName to it.value },
+                values = values,
             )
             _recordingState.value = _recordingState.value.copy(sampleCount = recordedRows.size)
+        }
+        val sessionId = activeSessionId
+        if (sessionId != null) {
+            sessionDb?.appendSample(sessionId, timestampMs, values)
         }
     }
 
     fun toggleRecording() {
         if (_recordingState.value.isRecording) {
+            val count = _recordingState.value.sampleCount
+            val finishingId = activeSessionId
+            activeSessionId = null
             _recordingState.value = _recordingState.value.copy(isRecording = false)
             appContext?.let { ObdSessionService.stop(it) }
+            if (finishingId != null) {
+                scope.launch {
+                    sessionDb?.finishSession(finishingId, System.currentTimeMillis(), count)
+                    _savedSessions.value = sessionDb?.listRecentSessions().orEmpty()
+                }
+            }
         } else {
             synchronized(recordedRows) {
                 recordedRows.clear()
             }
+            val now = System.currentTimeMillis()
+            val vin = _vin.value
+            val adapter = _activeTransportName.value
             _recordingState.value = RecordingStateUi(
                 isRecording = true,
                 sampleCount = 0,
-                startedAtMs = System.currentTimeMillis(),
+                startedAtMs = now,
             )
-            appContext?.let { ObdSessionService.start(it, "Recording ${_activeTransportName.value}") }
+            appContext?.let { ObdSessionService.start(it, "Recording $adapter") }
+            scope.launch {
+                sessionDb?.let { db ->
+                    activeSessionId = db.startSession(vin, adapter, now)
+                    _savedSessions.value = db.listRecentSessions()
+                }
+            }
         }
     }
 
-    fun buildSessionCsv(): String {
-        val columns = _sensors.value.map { it.shortName }
-        val sb = StringBuilder()
-        sb.append("timestamp_ms,").append(columns.joinToString(",")).append('\n')
-        synchronized(recordedRows) {
-            for (row in recordedRows) {
-                sb.append(row.timestampMs)
-                for (col in columns) {
-                    val v = row.values[col]
-                    sb.append(',').append(v?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "")
-                }
-                sb.append('\n')
+    fun deleteSavedSession(sessionId: Long) {
+        scope.launch {
+            sessionDb?.let { db ->
+                db.deleteSession(sessionId)
+                _savedSessions.value = db.listRecentSessions()
             }
         }
+    }
+
+    private fun resolveSessionRows(sessionId: Long?): List<RecordedRow> =
+        if (sessionId != null) {
+            sessionDb?.loadSessionRows(sessionId).orEmpty()
+        } else {
+            synchronized(recordedRows) { recordedRows.toList() }
+        }
+
+    fun buildSessionCsv(sessionId: Long? = null): String {
+        val rows = resolveSessionRows(sessionId)
+        val columns = if (rows.isNotEmpty() && sessionId != null) {
+            rows.flatMap { it.values.keys }.distinct()
+        } else {
+            _sensors.value.map { it.shortName }
+        }
+        val sb = StringBuilder()
+        sb.append("timestamp_ms,").append(columns.joinToString(",")).append('\n')
+        for (row in rows) {
+            sb.append(row.timestampMs)
+            for (col in columns) {
+                val v = row.values[col]
+                sb.append(',').append(v?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "")
+            }
+            sb.append('\n')
+        }
         return sb.toString()
+    }
+
+    fun buildSessionJson(sessionId: Long? = null): String {
+        val rows = resolveSessionRows(sessionId)
+        val samples = JSONArray()
+        for (row in rows) {
+            val valuesObj = JSONObject()
+            row.values.forEach { (k, v) -> valuesObj.put(k, v) }
+            samples.put(
+                JSONObject().apply {
+                    put("timestampMs", row.timestampMs)
+                    put("values", valuesObj)
+                },
+            )
+        }
+        val root = JSONObject().apply {
+            put("vin", _vin.value)
+            put("sessionId", sessionId ?: JSONObject.NULL)
+            put("exportedAtMs", System.currentTimeMillis())
+            put("sampleCount", rows.size)
+            put("samples", samples)
+        }
+        return root.toString(2)
     }
 
     fun buildHealthReportText(): String = buildString {
@@ -416,8 +567,20 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     fun disconnect() {
         pollJob?.cancel()
         pollJob = null
+        activeAdapterFactory = null
+        activeAdapterLabel = null
+        val finishingId = activeSessionId
+        val sampleCount = _recordingState.value.sampleCount
+        activeSessionId = null
+        if (_recordingState.value.isRecording) {
+            _recordingState.value = _recordingState.value.copy(isRecording = false)
+        }
         appContext?.let { ObdSessionService.stop(it) }
         scope.launch {
+            if (finishingId != null) {
+                sessionDb?.finishSession(finishingId, System.currentTimeMillis(), sampleCount)
+                _savedSessions.value = sessionDb?.listRecentSessions().orEmpty()
+            }
             engine.disconnect()
             activeExternalTransport?.disconnect()
             activeExternalTransport = null
@@ -553,6 +716,10 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         private const val POLL_TICK_MS = 100L
         private const val MAX_CHART_POINTS = 60
         private const val MAX_RECORDED_ROWS = 5000
+        private const val RECONNECT_FAILURE_THRESHOLD = 3
+        private const val RECONNECT_MAX_ATTEMPTS = 6
+        private const val RECONNECT_BASE_DELAY_MS = 1_000L
+        private const val RECONNECT_MAX_DELAY_MS = 30_000L
         private val OBD_KEYWORDS = listOf(
             "OBD", "ELM", "VLINK", "VEEPEAK", "KONNWEI", "CARISTA", "OBDLINK", "BFIX", "VGATE",
         )

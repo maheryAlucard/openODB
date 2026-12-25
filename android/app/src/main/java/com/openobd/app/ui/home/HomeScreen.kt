@@ -342,6 +342,7 @@ fun HomeScreen(
                                 ConnectionStatus.CONNECTED_SIMULATOR -> "Connected · Virtual ECU"
                                 ConnectionStatus.CONNECTED_ADAPTER -> "Connected · $transportName"
                                 ConnectionStatus.CONNECTING -> "Connecting…"
+                                ConnectionStatus.RECONNECTING -> transportName
                                 ConnectionStatus.ERROR -> "Connection error"
                                 else -> "Not connected"
                             },

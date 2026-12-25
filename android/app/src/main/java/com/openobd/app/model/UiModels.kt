@@ -3,6 +3,7 @@ package com.openobd.app.model
 enum class ConnectionStatus {
     DISCONNECTED,
     CONNECTING,
+    RECONNECTING,
     CONNECTED_SIMULATOR,
     CONNECTED_ADAPTER,
     ERROR,
@@ -114,4 +115,22 @@ data class RecordingStateUi(
     val isRecording: Boolean = false,
     val sampleCount: Int = 0,
     val startedAtMs: Long? = null,
+)
+
+data class SavedSessionUi(
+    val id: Long,
+    val vin: String,
+    val adapterName: String,
+    val startedAtMs: Long,
+    val endedAtMs: Long?,
+    val sampleCount: Int,
+)
+
+data class DtcHistoryItemUi(
+    val id: Long,
+    val vin: String,
+    val code: String,
+    val status: String,
+    val title: String,
+    val seenAtMs: Long,
 )

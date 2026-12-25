@@ -36,6 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.model.ConnectionStatus
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SessionsScreen(
@@ -48,9 +51,16 @@ fun SessionsScreen(
     val transportName by bridge.activeTransportName.collectAsState()
     val recording by bridge.recordingState.collectAsState()
     val savedVehicles by bridge.savedVehicles.collectAsState()
+    val savedSessions by bridge.savedSessions.collectAsState()
+    val dtcHistory by bridge.dtcHistory.collectAsState()
     var exportStatus by remember { mutableStateOf<String?>(null) }
+    var pendingExportSessionId by remember { mutableStateOf<Long?>(null) }
     var editingVin by remember { mutableStateOf<String?>(null) }
     var editingLabel by remember { mutableStateOf("") }
+
+    val dateFormatter = remember {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    }
 
     if (editingVin != null) {
         AlertDialog(
@@ -86,15 +96,43 @@ fun SessionsScreen(
     val csvExporter = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
+        val sessionId = pendingExportSessionId
+        pendingExportSessionId = null
         if (uri != null) {
             runCatching {
-                val csv = bridge.buildSessionCsv()
+                val csv = bridge.buildSessionCsv(sessionId)
                 context.contentResolver.openOutputStream(uri)?.use { stream ->
                     stream.write(csv.toByteArray(Charsets.UTF_8))
                 }
-                exportStatus = "Exported ${recording.sampleCount} row(s) to CSV."
+                exportStatus = if (sessionId != null) {
+                    "Exported saved session #$sessionId to CSV."
+                } else {
+                    "Exported ${recording.sampleCount} row(s) to CSV."
+                }
             }.onFailure { err ->
-                exportStatus = "Export failed: ${err.message}"
+                exportStatus = "CSV export failed: ${err.message}"
+            }
+        }
+    }
+
+    val jsonExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val sessionId = pendingExportSessionId
+        pendingExportSessionId = null
+        if (uri != null) {
+            runCatching {
+                val json = bridge.buildSessionJson(sessionId)
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(json.toByteArray(Charsets.UTF_8))
+                }
+                exportStatus = if (sessionId != null) {
+                    "Exported saved session #$sessionId to JSON."
+                } else {
+                    "Exported ${recording.sampleCount} row(s) to JSON."
+                }
+            }.onFailure { err ->
+                exportStatus = "JSON export failed: ${err.message}"
             }
         }
     }
@@ -138,11 +176,11 @@ fun SessionsScreen(
                             )
                             Text(
                                 text = if (recording.isRecording) {
-                                    "Recording live samples…"
+                                    "Recording live samples to local SQLite…"
                                 } else if (recording.sampleCount > 0) {
                                     "Ready to export ${recording.sampleCount} captured sample(s)."
                                 } else {
-                                    "Capture live sensor snapshots to CSV."
+                                    "Capture live sensor snapshots to SQLite, CSV, or JSON."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -155,19 +193,33 @@ fun SessionsScreen(
                         )
                     }
 
+                    Button(
+                        onClick = { bridge.toggleRecording() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (recording.isRecording) "Stop Recording" else "Start Recording")
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { bridge.toggleRecording() },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(if (recording.isRecording) "Stop" else "Start Recording")
-                        }
                         OutlinedButton(
-                            onClick = { csvExporter.launch("openobd-session-${vin.take(8)}.csv") },
+                            onClick = {
+                                pendingExportSessionId = null
+                                csvExporter.launch("openobd-session-${vin.take(8)}.csv")
+                            },
                             enabled = recording.sampleCount > 0,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("Export CSV")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                pendingExportSessionId = null
+                                jsonExporter.launch("openobd-session-${vin.take(8)}.json")
+                            },
+                            enabled = recording.sampleCount > 0,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Export JSON")
                         }
                     }
 
@@ -214,6 +266,113 @@ fun SessionsScreen(
                         Text("Connected Session", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text("VIN: $vin", style = MaterialTheme.typography.bodySmall)
                         Text("Adapter: $transportName", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
+        if (savedSessions.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Recorded Sessions",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            items(savedSessions, key = { "session-${it.id}" }) { session ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Session #${session.id} · ${session.vin.takeLast(6)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${session.adapterName} · ${dateFormatter.format(Date(session.startedAtMs))}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            AssistChip(
+                                onClick = {},
+                                label = { Text("${session.sampleCount} pts") },
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    pendingExportSessionId = session.id
+                                    csvExporter.launch("openobd-session-${session.id}.csv")
+                                },
+                                enabled = session.sampleCount > 0,
+                            ) {
+                                Text("CSV")
+                            }
+                            TextButton(
+                                onClick = {
+                                    pendingExportSessionId = session.id
+                                    jsonExporter.launch("openobd-session-${session.id}.json")
+                                },
+                                enabled = session.sampleCount > 0,
+                            ) {
+                                Text("JSON")
+                            }
+                            TextButton(
+                                onClick = { bridge.deleteSavedSession(session.id) },
+                            ) {
+                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (dtcHistory.isNotEmpty()) {
+            item {
+                Text(
+                    text = "DTC Scan History",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            items(dtcHistory, key = { "dtc-${it.id}" }) { entry ->
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${entry.code} · ${entry.status}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = dateFormatter.format(Date(entry.seenAtMs)),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        Text(entry.title, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = "VIN: ${entry.vin}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
