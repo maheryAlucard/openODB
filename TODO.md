@@ -20,10 +20,10 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Unit conversion helpers (Metric <-> Imperial)
 - [x] ELM327 AT command constants, init sequence, error classification, and Mode `01` batch builder
 - [ ] Full ISO-TP (ISO 15765-2) multi-frame reassembly with sequence-number checking (FF/CF/FC frames)
-- [ ] Supported-PID bitmask parsing (`0x00`, `0x20`, `0x40`, `0x60`, `0x80`, `0xA0`, `0xC0`) so the scheduler only requests supported PIDs
-- [ ] Mode `02` freeze-frame snapshot decoding linked to triggering DTC
+- [x] Supported-PID bitmask parsing (`0x00`, `0x20`, `0x40`, `0x60`, `0x80`, `0xA0`, `0xC0`) so the scheduler only requests supported PIDs
+- [x] Mode `02` freeze-frame snapshot decoding linked to triggering DTC
 - [ ] Mode `06` on-board monitoring test results (misfire counters, O2/catalyst margin)
-- [ ] Mode `01` PID `01` readiness monitor status & MIL lamp bitmask
+- [x] Mode `01` PID `01` readiness monitor status & MIL lamp bitmask
 - [ ] Mode `09` calibration ID (`04`), ECU name (`0A`), and CVN (`06`) decoders
 - [ ] Clone ELM327 quirk handling (slow responses, missing `ATS0` support, adaptive timing `ATST`/`ATAT`, single-PID fallback when a dongle rejects batching)
 - [ ] STN11xx / OBDLink fast-path optimization (`STPX`, higher baud rates, extended timeouts)
@@ -47,7 +47,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] `VirtualEcuTransport` simulating AT init, evolving Mode `01` telemetry, Mode `03`/`04` DTCs, and Mode `0902` VIN
 - [ ] Add per-PID EMA smoothing and rate-of-change / spike detection alerts
 - [ ] Add adaptive backoff & auto-reconnect state machine for flaky Bluetooth/Wi-Fi adapters
-- [ ] Add scenario presets to `obd-sim` (Healthy Cruise, Overheating, Cylinder 1 Misfire, Weak Alternator, Lean Fuel Trim)
+- [x] Add scenario presets to `obd-sim` (Healthy Cruise, Overheating, Cylinder 1 Misfire, Weak Alternator, Lean Fuel Trim)
 - [ ] Add replay transport reading recorded CSV/JSON sessions through the live engine
 - [ ] Add downsampling (LTTB algorithm) in `obd-engine` for rendering multi-hour charts smoothly
 
