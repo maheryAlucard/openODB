@@ -139,3 +139,19 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
   - Apply connect-time trims (`ATE0`, `ATS0`, `ATH0`, `ATCAF1`) and tune `ATST`/adaptive timing from measured adapter latency
   - Detect STN chips and use `STPX`/STN-specific fast paths when available
   - Auto-adjust Fast/Medium/Slow tier intervals and multi-PID batch size from rolling per-adapter response-time stats; add throughput benchmarks per transport
+
+## Phase 12: Android Head-Unit (Autoradio) & Customizable Car Dashboard
+- [ ] **Step 12.1 — Device Form-Factor Detection & Display Preferences (`android`)**:
+  - Add `DeviceFormFactor` detector (`Phone`, `TabletOrHeadUnit`, `CarMode`) combining `UiModeManager.UI_MODE_TYPE_CAR`, `smallestScreenWidthDp >= 600`, and landscape head-unit geometry (`screenWidthDp >= 720 && screenHeightDp >= 400`)
+  - Add persistent `CarDashboardPreferences` (`DisplayMode`: `AUTO` / `PHONE` / `CAR_DASHBOARD`, `ThemeOverride`: `AUTO` / `DARK` / `LIGHT`, `keepScreenOnInCarMode`, `autoReconnectOnLaunch`)
+  - Wire display mode, theme override, and screen-awake behavior into `MainActivity`, `OpenObdTheme`, and `AppNavHost` with a quick mode toggle so portrait phones keep the standard Home flow while autoradios and mounted phones can use Car Dashboard mode
+- [ ] **Step 12.2 — Widescreen Car Dashboard Home Layout (`android`)**:
+  - Build a zero-scroll `CarDashboardHomeScreen` tailored for landscape Android head units and tablets (and responsive to split-screen)
+  - Add compact top status bar (connection pill + 1-tap reconnect, VIN/vehicle badge, glowing MIL/DTC fault chip, quick mode/edit/finder buttons)
+  - Render dual Canvas radial/arc Hero Gauges (default: Speed + RPM with warning zones and tabular numerals) alongside a customizable 4–6 slot widget grid with driver-sized (`>= 56 dp`) touch targets
+- [ ] **Step 12.3 — Customizable Dashboard Widgets, Presets & Persistence (`android`)**:
+  - Support per-slot widget customization via an "Edit Dashboard" sheet / long-press: pick any live PID sensor or utility widget (`Trip & Fuel`, `Vehicle Health / MIL`, `Quick Actions`) and widget style (`Arc Gauge`, `Digital + Bar`, `Mini Sparkline`)
+  - Add 1-tap dashboard presets (*Daily Driver*, *Sport / Performance*, *Health & Temps*, *Minimal Split-Screen*) and persist layouts in `SharedPreferences` (with optional per-VIN layout profiles)
+- [ ] **Step 12.4 — Head-Unit Auto-Reconnect, Safety Guardrails & Polish (`android`)**:
+  - Implement opt-in auto-reconnect to the last known adapter on app launch/resume with graceful backoff after head-unit sleep/ACC wake
+  - Add driver-friendly guardrails (warn or hide text-heavy/destructive actions like ECU Flash or Clear Codes when speed > 0) and verify safe-area insets across 16:9, ultra-wide (`1920×720`), and split-screen layouts
