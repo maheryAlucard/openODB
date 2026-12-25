@@ -108,7 +108,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 ## Phase 9: UDS (ISO 14229) Diagnostics, ECU Info & Safe Coding/Adaptations
 - [x] **Step 9.1 — Bidirectional ISO-TP (ISO 15765-2) Framing (`obd-protocol`)**:
   - Implement ISO-TP TX segmentation (SF, FF, CF) and Flow Control (`FC`) handling (`CTS`, `WAIT`, `OVFLW`, block size, `STmin`) for reliable multi-frame requests
-- [ ] **Step 9.2 — UDS (ISO 14229) Core Protocol & Simulator (`obd-protocol` + `obd-sim`)**:
+- [x] **Step 9.2 — UDS (ISO 14229) Core Protocol & Simulator (`obd-protocol` + `obd-sim`)**:
   - Implement UDS request/response codecs and Negative Response Code (`0x7F` NRC) decoder for `0x10` DiagnosticSessionControl, `0x11` ECUReset, `0x19` ReadDTCInformation, `0x22` ReadDataByIdentifier, `0x27` SecurityAccess, `0x2E` WriteDataByIdentifier, `0x31` RoutineControl, and `0x3E` TesterPresent
   - Add mock UDS ECU responder in `core/obd-sim` for end-to-end automated testing
 - [ ] **Step 9.3 — Extended ECU Identification & Safe Service/Adaptation Flows (Android + FFI)**:

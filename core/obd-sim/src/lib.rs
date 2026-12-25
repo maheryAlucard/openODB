@@ -1,7 +1,9 @@
 //! Built-in Virtual ECU ELM327 simulator for offline development and automated tests.
 
+use std::collections::HashMap;
+
 use obd_engine::{Transport, TransportError};
-use obd_protocol::parse_hex_bytes;
+use obd_protocol::{parse_hex_bytes, uds_did, uds_sid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimScenario {
@@ -31,6 +33,10 @@ pub struct VirtualEcuTransport {
     voltage_v: f64,
     stft_base_pct: f64,
     ltft_base_pct: f64,
+    uds_session: u8,
+    uds_security_unlocked: bool,
+    uds_pending_seed: Option<[u8; 4]>,
+    uds_dids: HashMap<u16, Vec<u8>>,
 }
 
 impl Default for VirtualEcuTransport {
@@ -46,9 +52,20 @@ impl VirtualEcuTransport {
     }
 
     pub fn with_scenario(scenario: SimScenario) -> Self {
+        let vin = "1HGCM82633A004352".to_string();
+        let mut uds_dids = HashMap::new();
+        uds_dids.insert(uds_did::BOOT_SOFTWARE_ID, b"BOOT-OPENOBD-1.0".to_vec());
+        uds_dids.insert(uds_did::APP_SOFTWARE_ID, b"ECU-SW-2026.04".to_vec());
+        uds_dids.insert(uds_did::CALIBRATION_ID, b"CAL-STG0-STOCK01".to_vec());
+        uds_dids.insert(uds_did::VIN, vin.as_bytes().to_vec());
+        uds_dids.insert(uds_did::ECU_HARDWARE_NUMBER, b"HW-BOSCH-MED17-SIM".to_vec());
+        uds_dids.insert(uds_did::ECU_SOFTWARE_NUMBER, b"SW-01A2B3C4".to_vec());
+        uds_dids.insert(uds_did::FLASH_COUNTER, vec![0x00, 0x01]);
+        uds_dids.insert(0x0100, vec![0x01]);
+
         let mut ecu = Self {
             tick: 0,
-            vin: "1HGCM82633A004352".to_string(),
+            vin,
             scenario,
             active_dtcs: Vec::new(),
             pending_dtcs: Vec::new(),
@@ -57,6 +74,10 @@ impl VirtualEcuTransport {
             voltage_v: 14.1,
             stft_base_pct: 0.0,
             ltft_base_pct: 3.5,
+            uds_session: 0x01,
+            uds_security_unlocked: false,
+            uds_pending_seed: None,
+            uds_dids,
         };
         ecu.set_scenario(scenario);
         ecu
@@ -463,6 +484,149 @@ impl VirtualEcuTransport {
             _ => "NO DATA\r>".to_string(),
         }
     }
+    fn fmt_hex_resp(bytes: &[u8]) -> String {
+        let mut s = String::with_capacity(bytes.len() * 2 + 2);
+        for b in bytes {
+            s.push_str(&format!("{b:02X}"));
+        }
+        s.push_str("\r>");
+        s
+    }
+
+    fn handle_uds(&mut self, req: &[u8]) -> String {
+        let sid = req[0];
+        let nrc = |s: u8, code: u8| Self::fmt_hex_resp(&[uds_sid::NEGATIVE_RESPONSE, s, code]);
+
+        match sid {
+            uds_sid::DIAGNOSTIC_SESSION_CONTROL => {
+                if req.len() < 2 {
+                    return nrc(sid, 0x13);
+                }
+                let target = req[1];
+                if !matches!(target, 0x01..=0x03) {
+                    return nrc(sid, 0x12);
+                }
+                self.uds_session = target;
+                if target == 0x01 {
+                    self.uds_security_unlocked = false;
+                    self.uds_pending_seed = None;
+                }
+                Self::fmt_hex_resp(&[0x50, target, 0x00, 0x32, 0x01, 0xF4])
+            }
+            uds_sid::ECU_RESET => {
+                if req.len() < 2 {
+                    return nrc(sid, 0x13);
+                }
+                let reset_type = req[1];
+                if !matches!(reset_type, 0x01..=0x03) {
+                    return nrc(sid, 0x12);
+                }
+                self.uds_session = 0x01;
+                self.uds_security_unlocked = false;
+                self.uds_pending_seed = None;
+                Self::fmt_hex_resp(&[0x51, reset_type])
+            }
+            uds_sid::TESTER_PRESENT => {
+                if req.len() < 2 {
+                    return nrc(sid, 0x13);
+                }
+                if req[1] & 0x80 != 0 {
+                    "NO DATA\r>".to_string()
+                } else {
+                    "7E00\r>".to_string()
+                }
+            }
+            uds_sid::READ_DATA_BY_IDENTIFIER => {
+                if req.len() < 3 {
+                    return nrc(sid, 0x13);
+                }
+                let did = u16::from_be_bytes([req[1], req[2]]);
+                let Some(val) = self.uds_dids.get(&did) else {
+                    return nrc(sid, 0x31);
+                };
+                let mut resp = vec![0x62, req[1], req[2]];
+                resp.extend_from_slice(val);
+                Self::fmt_hex_resp(&resp)
+            }
+            uds_sid::SECURITY_ACCESS => {
+                if !matches!(self.uds_session, 0x02 | 0x03) {
+                    return nrc(sid, 0x7F);
+                }
+                if req.len() < 2 {
+                    return nrc(sid, 0x13);
+                }
+                let subfn = req[1];
+                if subfn % 2 == 1 {
+                    if self.uds_security_unlocked {
+                        return Self::fmt_hex_resp(&[0x67, subfn, 0x00, 0x00, 0x00, 0x00]);
+                    }
+                    let seed = [0x12, 0x34, 0x56, 0x78];
+                    self.uds_pending_seed = Some(seed);
+                    Self::fmt_hex_resp(&[0x67, subfn, seed[0], seed[1], seed[2], seed[3]])
+                } else {
+                    let Some(seed) = self.uds_pending_seed else {
+                        return nrc(sid, 0x24);
+                    };
+                    if req.len() < 2 + seed.len() {
+                        return nrc(sid, 0x13);
+                    }
+                    let expected: Vec<u8> = seed.iter().map(|b| b ^ 0xA5).collect();
+                    if req[2..2 + seed.len()] == expected[..] {
+                        self.uds_security_unlocked = true;
+                        self.uds_pending_seed = None;
+                        Self::fmt_hex_resp(&[0x67, subfn])
+                    } else {
+                        nrc(sid, 0x35)
+                    }
+                }
+            }
+            uds_sid::WRITE_DATA_BY_IDENTIFIER => {
+                if !self.uds_security_unlocked {
+                    return nrc(sid, 0x33);
+                }
+                if req.len() < 4 {
+                    return nrc(sid, 0x13);
+                }
+                let did = u16::from_be_bytes([req[1], req[2]]);
+                self.uds_dids.insert(did, req[3..].to_vec());
+                Self::fmt_hex_resp(&[0x6E, req[1], req[2]])
+            }
+            uds_sid::ROUTINE_CONTROL => {
+                if !matches!(self.uds_session, 0x02 | 0x03) {
+                    return nrc(sid, 0x7F);
+                }
+                if req.len() < 4 {
+                    return nrc(sid, 0x13);
+                }
+                let ctrl = req[1];
+                let rid = u16::from_be_bytes([req[2], req[3]]);
+                if matches!(rid, 0x0201..=0x0203) {
+                    Self::fmt_hex_resp(&[0x71, ctrl, req[2], req[3], 0x00])
+                } else {
+                    nrc(sid, 0x31)
+                }
+            }
+            uds_sid::READ_DTC_INFORMATION => {
+                if req.len() < 3 || req[1] != 0x02 {
+                    return nrc(sid, 0x12);
+                }
+                let mask = req[2];
+                let mut resp = vec![0x59, 0x02, 0xFF];
+                for &[b1, b2] in &self.active_dtcs {
+                    if (0x08 & mask) != 0 {
+                        resp.extend_from_slice(&[b1, b2, 0x00, 0x08]);
+                    }
+                }
+                for &[b1, b2] in &self.pending_dtcs {
+                    if (0x04 & mask) != 0 {
+                        resp.extend_from_slice(&[b1, b2, 0x00, 0x04]);
+                    }
+                }
+                Self::fmt_hex_resp(&resp)
+            }
+            _ => "?\r>".to_string(),
+        }
+    }
 }
 
 impl Transport for VirtualEcuTransport {
@@ -509,7 +673,26 @@ impl Transport for VirtualEcuTransport {
                     Ok("NO DATA\r>".to_string())
                 }
             }
-            _ => Ok("?\r>".to_string()),
+            other => {
+                if let Ok(req) = parse_hex_bytes(other) {
+                    if let Some(&sid) = req.first() {
+                        if matches!(
+                            sid,
+                            uds_sid::DIAGNOSTIC_SESSION_CONTROL
+                                | uds_sid::ECU_RESET
+                                | uds_sid::READ_DTC_INFORMATION
+                                | uds_sid::READ_DATA_BY_IDENTIFIER
+                                | uds_sid::SECURITY_ACCESS
+                                | uds_sid::WRITE_DATA_BY_IDENTIFIER
+                                | uds_sid::ROUTINE_CONTROL
+                                | uds_sid::TESTER_PRESENT
+                        ) {
+                            return Ok(self.handle_uds(&req));
+                        }
+                    }
+                }
+                Ok("?\r>".to_string())
+            }
         }
     }
 }
@@ -654,6 +837,113 @@ mod tests {
         assert!(
             (s1_lam - 0.81).abs() < 0.02,
             "unexpected Stage1 lambda {s1_lam}"
+        );
+    }
+
+    #[test]
+    fn simulator_handles_full_uds_workflow() {
+        use obd_protocol::{
+            decode_ecu_reset_response, decode_read_did_response,
+            decode_read_dtc_by_status_mask_response, decode_routine_control_response,
+            decode_security_key_response, decode_security_seed_response,
+            decode_session_control_response, decode_tester_present_response,
+            decode_write_did_response, encode_ecu_reset, encode_read_did,
+            encode_read_dtc_by_status_mask, encode_routine_control, encode_security_request_seed,
+            encode_security_send_key, encode_session_control, encode_tester_present,
+            encode_write_did, format_frame_hex, EcuResetType, RoutineControlType, UdsError, UdsNrc,
+            UdsSession,
+        };
+
+        let mut ecu = VirtualEcuTransport::with_scenario(SimScenario::Cylinder1Misfire);
+        let send = |e: &mut VirtualEcuTransport, req: Vec<u8>| {
+            let raw = e.send_command(&format_frame_hex(&req)).unwrap();
+            let line = normalize_response_lines(&raw);
+            if line.is_empty() || line[0] == "NODATA" {
+                Vec::new()
+            } else {
+                parse_hex_bytes(&line[0]).unwrap()
+            }
+        };
+
+        // Read DID (VIN & Calibration ID) in default session
+        let vin_resp = send(&mut ecu, encode_read_did(uds_did::VIN));
+        assert_eq!(
+            String::from_utf8(decode_read_did_response(uds_did::VIN, &vin_resp).unwrap()).unwrap(),
+            "1HGCM82633A004352"
+        );
+        let cal_resp = send(&mut ecu, encode_read_did(uds_did::CALIBRATION_ID));
+        assert_eq!(
+            decode_read_did_response(uds_did::CALIBRATION_ID, &cal_resp).unwrap(),
+            b"CAL-STG0-STOCK01"
+        );
+
+        // SecurityAccess fails in Default session
+        let denied = send(&mut ecu, encode_security_request_seed(0x01));
+        assert_eq!(
+            decode_security_seed_response(0x01, &denied),
+            Err(UdsError::NegativeResponse {
+                service_id: uds_sid::SECURITY_ACCESS,
+                nrc: UdsNrc::ServiceNotSupportedInActiveSession,
+            })
+        );
+
+        // Enter Extended Session & TesterPresent
+        let sess_resp = send(&mut ecu, encode_session_control(UdsSession::Extended));
+        let timing = decode_session_control_response(&sess_resp).unwrap();
+        assert_eq!(timing.session, 0x03);
+        let tp_resp = send(&mut ecu, encode_tester_present(false));
+        decode_tester_present_response(&tp_resp).unwrap();
+
+        // SecurityAccess: wrong key rejected, XOR 0xA5 key accepted
+        let seed_resp = send(&mut ecu, encode_security_request_seed(0x01));
+        let seed = decode_security_seed_response(0x01, &seed_resp).unwrap();
+        let bad_resp = send(&mut ecu, encode_security_send_key(0x01, &[0, 0, 0, 0]));
+        assert_eq!(
+            decode_security_key_response(0x01, &bad_resp),
+            Err(UdsError::NegativeResponse {
+                service_id: uds_sid::SECURITY_ACCESS,
+                nrc: UdsNrc::InvalidKey,
+            })
+        );
+        let valid_key: Vec<u8> = seed.iter().map(|b| b ^ 0xA5).collect();
+        let ok_resp = send(&mut ecu, encode_security_send_key(0x01, &valid_key));
+        decode_security_key_response(0x01, &ok_resp).unwrap();
+
+        // Write DID & read back
+        let wr_resp = send(&mut ecu, encode_write_did(0x0100, &[0x02]));
+        decode_write_did_response(0x0100, &wr_resp).unwrap();
+        let rd_resp = send(&mut ecu, encode_read_did(0x0100));
+        assert_eq!(
+            decode_read_did_response(0x0100, &rd_resp).unwrap(),
+            vec![0x02]
+        );
+
+        // RoutineControl (throttle body adaptation 0x0201)
+        let rt_resp = send(
+            &mut ecu,
+            encode_routine_control(RoutineControlType::Start, 0x0201, &[]),
+        );
+        let rt = decode_routine_control_response(0x0201, &rt_resp).unwrap();
+        assert_eq!(rt.status_record, vec![0x00]);
+
+        // ReadDTCInformation (active + pending = mask 0x0C)
+        let dtc_resp = send(&mut ecu, encode_read_dtc_by_status_mask(0x0C));
+        let dtcs = decode_read_dtc_by_status_mask_response(&dtc_resp).unwrap();
+        assert_eq!(dtcs.len(), 3);
+        assert!(dtcs
+            .iter()
+            .any(|d| d.code == "P0301" && d.status_mask == 0x08));
+
+        // ECU Reset clears session & security lock
+        let rst_resp = send(&mut ecu, encode_ecu_reset(EcuResetType::SoftReset));
+        assert_eq!(decode_ecu_reset_response(&rst_resp).unwrap(), 0x03);
+        let locked_wr = send(&mut ecu, encode_write_did(0x0100, &[0x03]));
+        assert_eq!(
+            decode_write_did_response(0x0100, &locked_wr),
+            Err(UdsError::NegativeResponse {
+                service_id: uds_sid::WRITE_DATA_BY_IDENTIFIER,
+                nrc: UdsNrc::SecurityAccessDenied,
+            })
         );
     }
 }
