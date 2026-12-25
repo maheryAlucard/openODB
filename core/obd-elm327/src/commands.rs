@@ -16,6 +16,20 @@ pub const AT_VOLTAGE: &str = "ATRV";
 pub const AT_PROTOCOL_NUMBER: &str = "ATDPN";
 /// Disable adaptive timing for deterministic low-latency polling (optional).
 pub const AT_ADAPTIVE_TIMING_OFF: &str = "ATAT0";
+/// STN11xx / OBDLink adapter identification command.
+pub const ST_IDENTIFY: &str = "STI";
+/// STN11xx / OBDLink high-speed UART baud rate command (115200 bps).
+pub const ST_BAUD_RATE_115200: &str = "STBR115200";
+/// STN11xx / OBDLink extended protocol timeout (200 ms).
+pub const ST_EXTENDED_TIMEOUT: &str = "STPT200";
+/// STN11xx / OBDLink direct protocol transmit command prefix.
+pub const ST_PROTOCOL_TX: &str = "STPX";
+
+/// Builds an STN11xx / OBDLink fast-path `STPX` transmit command.
+pub fn build_stn_stpx_command(hex_payload: &str) -> String {
+    let cleaned = hex_payload.trim().to_ascii_uppercase().replace(' ', "");
+    format!("{ST_PROTOCOL_TX} d:{cleaned}, r:1")
+}
 
 /// Maximum number of Mode 01 PIDs batched into a single CAN request.
 pub const MAX_MODE01_BATCH_SIZE: usize = 6;
@@ -47,5 +61,10 @@ mod tests {
     fn caps_batch_at_six_pids() {
         let cmd = build_mode01_batch_command(&[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(cmd, "01010203040506");
+    }
+
+    #[test]
+    fn builds_stn_stpx_command() {
+        assert_eq!(build_stn_stpx_command("01 0c 0d"), "STPX d:010C0D, r:1");
     }
 }

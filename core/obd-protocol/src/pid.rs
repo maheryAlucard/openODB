@@ -522,6 +522,79 @@ pub fn decode_vin(payload: &[u8]) -> Result<String, PidError> {
     Ok(vin[..17].to_string())
 }
 
+/// Decodes a Mode `09` PID `04` calibration ID response (`49 04 [count] <ASCII>`).
+pub fn decode_calibration_id(payload: &[u8]) -> Result<String, PidError> {
+    decode_mode09_ascii(payload, 0x04)
+}
+
+/// Decodes a Mode `09` PID `06` calibration verification number response (`49 06 [count] <4-byte CVNs>`).
+pub fn decode_cvn(payload: &[u8]) -> Result<Vec<String>, PidError> {
+    if payload.len() < 2 || payload[0] != 0x49 {
+        return Err(PidError::UnexpectedMode {
+            expected: 0x49,
+            got: payload.first().copied().unwrap_or(0x00),
+        });
+    }
+    if payload[1] != 0x06 {
+        return Err(PidError::UnsupportedPid(payload[1]));
+    }
+    let data = if payload.len() >= 7 && (payload.len() - 3).is_multiple_of(4) {
+        &payload[3..]
+    } else {
+        &payload[2..]
+    };
+    if data.len() < 4 {
+        return Err(PidError::TruncatedPayload {
+            pid: 0x06,
+            expected: 4,
+            got: data.len(),
+        });
+    }
+    Ok(data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| format!("{:02X}{:02X}{:02X}{:02X}", c[0], c[1], c[2], c[3]))
+        .collect())
+}
+
+/// Decodes a Mode `09` PID `0A` ECU name response (`49 0A [count] <ASCII>`).
+pub fn decode_ecu_name(payload: &[u8]) -> Result<String, PidError> {
+    decode_mode09_ascii(payload, 0x0A)
+}
+
+fn decode_mode09_ascii(payload: &[u8], expected_pid: u8) -> Result<String, PidError> {
+    if payload.len() < 2 || payload[0] != 0x49 {
+        return Err(PidError::UnexpectedMode {
+            expected: 0x49,
+            got: payload.first().copied().unwrap_or(0x00),
+        });
+    }
+    if payload[1] != expected_pid {
+        return Err(PidError::UnsupportedPid(payload[1]));
+    }
+    let start = if payload.len() > 3 && payload[2] <= 0x0F {
+        3
+    } else {
+        2
+    };
+    let text: String = payload[start..]
+        .iter()
+        .copied()
+        .filter(|b| b.is_ascii_graphic() || *b == b' ')
+        .map(|b| b as char)
+        .collect();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(PidError::TruncatedPayload {
+            pid: expected_pid,
+            expected: 1,
+            got: 0,
+        });
+    }
+    Ok(trimmed.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -685,5 +758,21 @@ mod tests {
         let (val, unit) = decode_mode01_pid(0xA6, &1_234_567u32.to_be_bytes()).unwrap();
         assert_eq!(unit, Unit::Km);
         assert_eq!(val, PidValue::Number(123_456.7));
+    }
+
+    #[test]
+    fn decodes_mode09_cal_id_cvn_and_ecu_name() {
+        let mut cal = vec![0x49, 0x04, 0x01];
+        cal.extend_from_slice(b"CALID12345\0\0\0\0\0\0");
+        assert_eq!(decode_calibration_id(&cal).unwrap(), "CALID12345");
+
+        let cvn = [
+            0x49, 0x06, 0x02, 0x17, 0x91, 0xBC, 0x12, 0xDE, 0xAD, 0xBE, 0xEF,
+        ];
+        assert_eq!(decode_cvn(&cvn).unwrap(), vec!["1791BC12", "DEADBEEF"]);
+
+        let mut ecu = vec![0x49, 0x0A, 0x01];
+        ecu.extend_from_slice(b"ECM -EngineControl\0\0");
+        assert_eq!(decode_ecu_name(&ecu).unwrap(), "ECM -EngineControl");
     }
 }

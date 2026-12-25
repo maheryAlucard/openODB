@@ -85,17 +85,41 @@ pub fn normalize_response_lines(raw: &str) -> Vec<String> {
     lines
 }
 
-/// Removes an optional 11-bit CAN response header (`7E8`..`7EF`) when present.
+/// Removes optional response headers (11-bit CAN, 29-bit CAN, ISO 9141-2, or KWP2000)
+/// and trailing ISO/KWP checksum byte when present.
 fn strip_can_header(compact: &str) -> &str {
+    // 11-bit CAN response header (7E8..7EF)
     if compact.len() > 5
         && compact.starts_with("7E")
         && matches!(compact.as_bytes().get(2), Some(b'8'..=b'F'))
         && (compact.len() - 3).is_multiple_of(2)
     {
-        &compact[3..]
-    } else {
-        compact
+        return &compact[3..];
     }
+    // 29-bit CAN response header (18DAF1xx)
+    if compact.len() > 10 && compact.starts_with("18DAF1") && (compact.len() - 8).is_multiple_of(2)
+    {
+        return &compact[8..];
+    }
+    // ISO 9141-2 (486B<ecu><payload><csum>) and KWP2000 (8<len>F1<ecu><payload><csum>)
+    if compact.len() >= 12 && compact.len().is_multiple_of(2) {
+        let is_iso9141 = compact.starts_with("486B");
+        let is_kwp2000 = compact.starts_with('8') && &compact[2..4] == "F1";
+        if is_iso9141 || is_kwp2000 {
+            let body = &compact[6..compact.len() - 2];
+            if is_valid_obd_response_prefix(body) {
+                return body;
+            }
+        }
+    }
+    compact
+}
+
+fn is_valid_obd_response_prefix(hex: &str) -> bool {
+    matches!(
+        hex.get(..2),
+        Some("41" | "42" | "43" | "44" | "46" | "47" | "49" | "4A")
+    )
 }
 
 /// Extracts an OBD payload from single-line or basic ELM327/ISO-TP multi-frame lines.
@@ -222,5 +246,20 @@ mod tests {
                 got: 2
             })
         );
+    }
+
+    #[test]
+    fn strips_iso9141_kwp2000_and_29bit_can_headers() {
+        // ISO 9141-2: 48 6B 10 41 0C 1A F8 <checksum>
+        let iso = normalize_response_lines("48 6B 10 41 0C 1A F8 6A\r>");
+        assert_eq!(iso, vec!["410C1AF8"]);
+
+        // KWP2000: 84 F1 10 41 0D 3C <checksum>
+        let kwp = normalize_response_lines("84 F1 10 41 0D 3C 99\r>");
+        assert_eq!(kwp, vec!["410D3C"]);
+
+        // 29-bit CAN: 18DAF110 41 05 82
+        let can29 = normalize_response_lines("18DAF110 41 05 82\r>");
+        assert_eq!(can29, vec!["410582"]);
     }
 }
