@@ -1,4 +1,4 @@
-use crate::dtc_generic::GENERIC_DTCS;
+use crate::dtc_generic::{lookup_sae_j2012_generic, GENERIC_DTCS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DtcSeverity {
@@ -539,6 +539,13 @@ pub fn find_generic_dtc_title(code: &str) -> Option<&'static str> {
 /// fallback when the exact code is not in the curated or generic offline tables.
 pub fn describe_dtc_fallback(code: &str) -> (String, String) {
     let upper = code.trim().to_ascii_uppercase();
+    if let Some(title) = lookup_sae_j2012_generic(&upper) {
+        let explanation = format!(
+            "Code {upper} is part of the standard SAE J2012 generic catalog: {title}. Inspect wiring, live sensor data, and OEM service pinpoints."
+        );
+        return (title, explanation);
+    }
+
     let bytes = upper.as_bytes();
     if bytes.len() != 5 {
         return (

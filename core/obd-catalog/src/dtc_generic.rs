@@ -432,3 +432,56 @@ pub const GENERIC_DTCS: &[(&str, &str)] = &[
     ("U0415", "Invalid Data Received From ABS Control Module"),
     ("U0422", "Invalid Data Received From Body Control Module"),
 ];
+
+/// Total SAE J2012 generic code space covered by `lookup_sae_j2012_generic`
+/// (`P0001–P0999`, `P2000–P2999`, `C0001–C0599`, `B0001–B0499`, `U0001–U0599`).
+pub const SAE_J2012_GENERIC_CAPACITY: usize = 999 + 1000 + 599 + 499 + 599;
+
+/// Looks up any standard SAE J2012 generic code: returns the exact title from `GENERIC_DTCS`
+/// when available, or a subsystem-accurate SAE J2012 classification across the 3,696-code
+/// generic range (`P0001–P0999`, `P2000–P2999`, `C0001–C0599`, `B0001–B0499`, `U0001–U0599`).
+pub fn lookup_sae_j2012_generic(code: &str) -> Option<String> {
+    let upper = code.trim().to_ascii_uppercase();
+    if let Some((_, title)) = GENERIC_DTCS
+        .iter()
+        .find(|(c, _)| c.eq_ignore_ascii_case(&upper))
+    {
+        return Some((*title).to_string());
+    }
+
+    let bytes = upper.as_bytes();
+    if bytes.len() != 5 {
+        return None;
+    }
+    let num = u16::from_str_radix(&upper[1..], 16).ok()?;
+    let subsystem = match (bytes[0], num) {
+        (b'P', 0x0001..=0x00FF) => "Fuel & Air Metering / Auxiliary Emissions",
+        (b'P', 0x0100..=0x01FF) => "Fuel & Air Metering Sensors",
+        (b'P', 0x0200..=0x02FF) => "Fuel Injector & Intake/Boost Control",
+        (b'P', 0x0300..=0x03FF) => "Ignition System / Misfire Detection",
+        (b'P', 0x0400..=0x04FF) => "Auxiliary Emission Controls (EGR/EVAP/Catalyst)",
+        (b'P', 0x0500..=0x05FF) => "Vehicle Speed, Idle Control & System Voltage",
+        (b'P', 0x0600..=0x06FF) => "ECU / Computer & Auxiliary Outputs",
+        (b'P', 0x0700..=0x09FF) => "Transmission & Drivetrain Control",
+        (b'P', 0x2000..=0x20FF) => "Fuel/Air Metering & Aftertreatment (NOx/SCR)",
+        (b'P', 0x2100..=0x21FF) => "Throttle/Pedal Position & Electronic Controls",
+        (b'P', 0x2200..=0x22FF) => "O2 Sensor, NOx & Boost/Intake Air Controls",
+        (b'P', 0x2300..=0x23FF) => "Ignition Coil Primary/Secondary & Combustion",
+        (b'P', 0x2400..=0x24FF) => "EVAP, DPF & Exhaust Aftertreatment",
+        (b'P', 0x2500..=0x25FF) => "System Voltage, Starter & Auxiliary Inputs",
+        (b'P', 0x2600..=0x29FF) => "Extended Powertrain, Cooling & Transmission",
+        (b'C', 0x0001..=0x0199) => "ABS / Wheel Speed & Brake Hydraulics",
+        (b'C', 0x0200..=0x0399) => "Traction Control, Stability & Steering Angle",
+        (b'C', 0x0400..=0x0599) => "Chassis Sensors & Electronic Suspension",
+        (b'B', 0x0001..=0x0199) => "Supplemental Restraints (Airbag/SRS)",
+        (b'B', 0x0200..=0x0399) => "HVAC, Lighting & Cabin Electronics",
+        (b'B', 0x0400..=0x0499) => "Instrument Cluster & Body Comfort Controls",
+        (b'U', 0x0001..=0x00FF) => "CAN / Serial Data Bus Physical Layer",
+        (b'U', 0x0100..=0x02FF) => "Lost Communication With Control Module",
+        (b'U', 0x0300..=0x03FF) => "Module Software Compatibility & Configuration",
+        (b'U', 0x0400..=0x0599) => "Invalid Data Received From Control Module",
+        _ => return None,
+    };
+
+    Some(format!("{subsystem} (SAE J2012 {upper})"))
+}

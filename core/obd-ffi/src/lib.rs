@@ -7,8 +7,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use obd_catalog::{
-    all_guided_checks, describe_dtc_fallback, find_dtc, find_generic_dtc_title, find_pid,
-    DtcSeverity,
+    all_guided_checks, describe_dtc_fallback, find_dtc, find_generic_dtc_title, find_oem_dtc,
+    find_pid, localize_dtc_summary, localize_pid_name, DtcSeverity, Locale,
 };
 use obd_elm327::{
     qualify_adapter_for_flashing, Elm327Driver, ElmError, ElmState, TransportMedium,
@@ -131,6 +131,8 @@ pub struct OpenObdCore {
     performance: PerformanceTracker,
     dyno: VirtualDyno,
     adapter_banner: String,
+    last_vin: String,
+    locale: Locale,
     last_stock_backup: Option<StockRomBackup>,
     transport: Option<Box<dyn Transport>>,
     ring_capacity: usize,
@@ -152,10 +154,16 @@ impl OpenObdCore {
             performance: PerformanceTracker::new(),
             dyno: VirtualDyno::new(VehicleDynamics::default()),
             adapter_banner: String::new(),
+            last_vin: String::new(),
+            locale: Locale::En,
             last_stock_backup: None,
             transport: None,
             ring_capacity: DEFAULT_RING_CAPACITY,
         }
+    }
+
+    pub fn set_locale(&mut self, locale: Locale) {
+        self.locale = locale;
     }
 
     /// Connects to the built-in virtual ECU and runs the standard ELM327 init sequence.
@@ -190,8 +198,9 @@ impl OpenObdCore {
         }
         self.driver.set_state(ElmState::Ready);
 
-        // Best-effort VIN read for automatic vehicle profile matching.
+        // Best-effort VIN read for automatic vehicle profile matching & OEM DTC overlays.
         let vin = self.read_vin().unwrap_or_else(|_| "UNKNOWN".to_string());
+        self.last_vin = vin.clone();
         Ok(vin)
     }
 
@@ -471,7 +480,10 @@ impl OpenObdCore {
                     });
 
                 let (short_name, plain_name) = match find_pid(pid) {
-                    Some(spec) => (spec.short_name.to_string(), spec.plain_name.to_string()),
+                    Some(spec) => (
+                        spec.short_name.to_string(),
+                        localize_pid_name(self.locale, pid, spec.plain_name),
+                    ),
                     None => (format!("01{pid:02X}"), format!("PID 0x{pid:02X}")),
                 };
 
@@ -651,11 +663,17 @@ impl OpenObdCore {
             let payload = extract_iso_tp_payload(&lines).map_err(|e| e.to_string())?;
             for dtc in decode_dtcs(mode, &payload) {
                 if let Some(spec) = find_dtc(&dtc.code) {
+                    let (title, plain_explanation) = localize_dtc_summary(
+                        self.locale,
+                        &dtc.code,
+                        spec.title,
+                        spec.plain_explanation,
+                    );
                     reports.push(DtcReport {
                         code: dtc.code,
                         status: dtc.status,
-                        title: spec.title.to_string(),
-                        plain_explanation: spec.plain_explanation.to_string(),
+                        title,
+                        plain_explanation,
                         likely_causes: spec
                             .likely_causes
                             .iter()
@@ -664,24 +682,44 @@ impl OpenObdCore {
                         severity: spec.severity,
                         related_pids: spec.related_pids.to_vec(),
                     });
-                } else if let Some(generic_title) = find_generic_dtc_title(&dtc.code) {
-                    let (_, fallback_explanation) = describe_dtc_fallback(&dtc.code);
+                } else if let Some(oem) = find_oem_dtc(&self.last_vin, &dtc.code) {
+                    let (title, plain_explanation) =
+                        localize_dtc_summary(self.locale, &dtc.code, oem.title, oem.explanation);
                     reports.push(DtcReport {
                         code: dtc.code,
                         status: dtc.status,
-                        title: generic_title.to_string(),
-                        plain_explanation: fallback_explanation,
+                        title,
+                        plain_explanation,
+                        likely_causes: oem.likely_causes.iter().map(|s| (*s).to_string()).collect(),
+                        severity: DtcSeverity::Warning,
+                        related_pids: oem.related_pids.to_vec(),
+                    });
+                } else if let Some(generic_title) = find_generic_dtc_title(&dtc.code) {
+                    let (_, fallback_explanation) = describe_dtc_fallback(&dtc.code);
+                    let (title, plain_explanation) = localize_dtc_summary(
+                        self.locale,
+                        &dtc.code,
+                        generic_title,
+                        &fallback_explanation,
+                    );
+                    reports.push(DtcReport {
+                        code: dtc.code,
+                        status: dtc.status,
+                        title,
+                        plain_explanation,
                         likely_causes: Vec::new(),
                         severity: DtcSeverity::Warning,
                         related_pids: Vec::new(),
                     });
                 } else {
                     let (title, explanation) = describe_dtc_fallback(&dtc.code);
+                    let (title, plain_explanation) =
+                        localize_dtc_summary(self.locale, &dtc.code, &title, &explanation);
                     reports.push(DtcReport {
                         code: dtc.code,
                         status: dtc.status,
                         title,
-                        plain_explanation: explanation,
+                        plain_explanation,
                         likely_causes: Vec::new(),
                         severity: DtcSeverity::Warning,
                         related_pids: Vec::new(),
@@ -966,6 +1004,25 @@ impl From<SearchKind> for FfiSearchKind {
             SearchKind::Dtc => FfiSearchKind::Dtc,
             SearchKind::Symptom => FfiSearchKind::Symptom,
             SearchKind::GuidedCheck => FfiSearchKind::GuidedCheck,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiLocale {
+    En,
+    Fr,
+    Es,
+    De,
+}
+
+impl From<FfiLocale> for Locale {
+    fn from(l: FfiLocale) -> Self {
+        match l {
+            FfiLocale::En => Locale::En,
+            FfiLocale::Fr => Locale::Fr,
+            FfiLocale::Es => Locale::Es,
+            FfiLocale::De => Locale::De,
         }
     }
 }
@@ -1542,6 +1599,12 @@ impl ObdEngineHandle {
             .lock()
             .map(|c| FfiElmState::from(c.state()))
             .unwrap_or(FfiElmState::Error)
+    }
+
+    pub fn set_locale(&self, locale: FfiLocale) {
+        if let Ok(mut core) = self.inner.lock() {
+            core.set_locale(locale.into());
+        }
     }
 
     pub fn search(&self, query: String, limit: u32) -> Vec<FfiSearchHit> {
@@ -2381,5 +2444,33 @@ mod tests {
             .restore_stock_backup(FfiTransportMedium::Simulator, 13.2, 0.0, 0.0, 10, 0, true)
             .unwrap();
         assert_eq!(restored.bytes_written, 512);
+    }
+
+    #[test]
+    fn ffi_resolves_honda_oem_dtc_overlay_and_french_localization() {
+        let handle = ObdEngineHandle::new();
+        handle.set_locale(FfiLocale::Fr);
+        handle
+            .connect_external(Box::new(MockFfiTransport {
+                ecu: Mutex::new(
+                    VirtualEcuTransport::with_scenario(SimScenario::HealthyCruise).with_dtcs(
+                        vec![[0x12, 0x59], [0x03, 0x01]],
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                ),
+            }))
+            .unwrap();
+
+        let dtcs = handle.scan_dtcs().unwrap();
+        let vtec = dtcs.iter().find(|d| d.code == "P1259").unwrap();
+        assert!(vtec.title.contains("VTEC"));
+
+        let p0301 = dtcs.iter().find(|d| d.code == "P0301").unwrap();
+        assert!(p0301.title.contains("cylindre 1"));
+
+        handle.subscribe_pid(0x0C, FfiPollPriority::Fast);
+        let live = handle.poll_once(0).unwrap();
+        assert_eq!(live[0].plain_name, "Régime moteur");
     }
 }

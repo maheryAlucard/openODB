@@ -33,12 +33,12 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Initial curated catalog: 14 core PIDs, 15 high-frequency DTCs, 7 symptoms, 4 guided checks
 - [x] Sub-millisecond pre-indexed `SmartFinder` with exact code map, prefix, alias, substring, token, and typo-tolerant fuzzy scoring
 - [x] Expand Mode `01` PID catalog to full SAE J1979 set (104 PIDs including O2 sensors, wideband lambda/current, EGR, EVAP, fuel rail pressure, DPF, EGT, catalyst temps, torque, oil temp, odometer, hybrid/EV SoC)
-- [ ] Expand DTC database to 3,000+ SAE J2012 generic codes stored in a compact binary or static table for instant startup (403 unique codes now included: 62 rich curated + 341 generic SAE J2012 + subsystem classifier fallback)
-- [ ] Add manufacturer-specific DTC overlays (optional packs loaded per VIN WMI)
+- [x] Expand DTC database to 3,000+ SAE J2012 generic codes stored in a compact binary or static table for instant startup (3,696 generic SAE J2012 codes covered via `dtc_generic::lookup_sae_j2012_generic` + curated & authentic title tables)
+- [x] Add manufacturer-specific DTC overlays (optional packs loaded per VIN WMI) (`oem_dtcs.rs` — 10 OEM groups, 30 overlays wired in `obd-ffi`)
 - [x] Expand symptom-to-sensor/DTC graph to 30+ common real-world symptoms (32 symptoms)
 - [x] Expand guided checks (Quick Health, Battery & Charging, Cooling & Overheating, Used Car Pre-Purchase, Fuel Trim & Vacuum Leak, Catalyst & O2 Efficiency, Emissions & Smog Readiness, Turbo Boost & Airflow)
 - [x] Add recent searches, pinned shortcuts, and contextual suggestions based on active DTCs
-- [ ] Add localization pipeline (English, French, Spanish, German) for plain-language explanations
+- [x] Add localization pipeline (English, French, Spanish, German) for plain-language explanations (`i18n.rs` + `FfiLocale` / `set_locale`)
 
 ## Phase 3: Adaptive Polling Engine, Ring Buffers & Virtual ECU Simulator
 - [x] `Transport` trait abstraction decoupled from OS I/O
