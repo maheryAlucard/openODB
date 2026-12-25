@@ -3,9 +3,10 @@ use std::fmt;
 use obd_protocol::normalize_response_lines;
 
 use crate::commands::{
-    build_mode01_batch_command, AT_ADAPTIVE_TIMING_OFF, AT_AUTO_PROTOCOL, AT_ECHO_OFF,
-    AT_HEADERS_OFF, AT_LINEFEEDS_OFF, AT_RESET, AT_SPACES_OFF, ST_BAUD_RATE_115200,
-    ST_EXTENDED_TIMEOUT, ST_IDENTIFY,
+    build_at_set_timeout, build_mode01_batch_command, build_stn_stpx_pid_command,
+    AT_ADAPTIVE_TIMING_AUTO1, AT_ADAPTIVE_TIMING_AUTO2, AT_ADAPTIVE_TIMING_OFF, AT_AUTO_PROTOCOL,
+    AT_CAN_AUTO_FORMATTING_ON, AT_ECHO_OFF, AT_HEADERS_OFF, AT_LINEFEEDS_OFF, AT_RESET,
+    AT_SPACES_OFF, ST_BAUD_RATE_115200, ST_EXTENDED_TIMEOUT, ST_IDENTIFY,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +130,7 @@ pub struct ElmCapabilities {
     pub supports_batching: bool,
     pub spaces_off: bool,
     pub is_stn_adapter: bool,
+    pub stn_stpx_enabled: bool,
 }
 
 impl Default for ElmCapabilities {
@@ -137,6 +139,7 @@ impl Default for ElmCapabilities {
             supports_batching: true,
             spaces_off: true,
             is_stn_adapter: false,
+            stn_stpx_enabled: true,
         }
     }
 }
@@ -170,6 +173,11 @@ impl Elm327Driver {
         self.capabilities.supports_batching = false;
     }
 
+    /// Disables STN `STPX` fast-path command formatting (automatic fallback if rejected).
+    pub fn disable_stn_stpx(&mut self) {
+        self.capabilities.stn_stpx_enabled = false;
+    }
+
     /// Detects genuine STN11xx / STN21xx / OBDLink adapters from an `ATI`/`STI` response string.
     pub fn detect_stn_from_response(&mut self, resp: &str) -> bool {
         let upper = resp.to_ascii_uppercase();
@@ -189,6 +197,7 @@ impl Elm327Driver {
             AT_LINEFEEDS_OFF,
             AT_SPACES_OFF,
             AT_HEADERS_OFF,
+            AT_CAN_AUTO_FORMATTING_ON,
             AT_ADAPTIVE_TIMING_OFF,
             ST_BAUD_RATE_115200,
             ST_EXTENDED_TIMEOUT,
@@ -204,7 +213,7 @@ impl Elm327Driver {
         self.state = state;
     }
 
-    /// Standard low-overhead ELM327 initialization sequence.
+    /// Standard low-overhead ELM327 initialization sequence with connect-time link trimming.
     pub fn init_sequence(&self) -> &'static [&'static str] {
         &[
             AT_RESET,
@@ -212,6 +221,7 @@ impl Elm327Driver {
             AT_LINEFEEDS_OFF,
             AT_SPACES_OFF,
             AT_HEADERS_OFF,
+            AT_CAN_AUTO_FORMATTING_ON,
             AT_AUTO_PROTOCOL,
         ]
     }
@@ -225,6 +235,37 @@ impl Elm327Driver {
         } else {
             build_mode01_batch_command(&pids[..1])
         }
+    }
+
+    /// Builds a fast-path Mode 01 request, using STN `STPX` when supported and enabled.
+    pub fn build_fast_pid_request(&self, pids: &[u8]) -> String {
+        if self.capabilities.is_stn_adapter && self.capabilities.stn_stpx_enabled {
+            if self.capabilities.supports_batching || pids.len() <= 1 {
+                build_stn_stpx_pid_command(pids)
+            } else {
+                build_stn_stpx_pid_command(&pids[..1])
+            }
+        } else {
+            self.build_pid_request(pids)
+        }
+    }
+
+    /// Returns `ATSTxx` and `ATATx` commands tuned from measured average adapter RTT.
+    pub fn build_timeout_tuning_commands(&self, avg_latency_ms: f64) -> Vec<String> {
+        let clamped = if avg_latency_ms.is_finite() {
+            avg_latency_ms.max(1.0)
+        } else {
+            50.0
+        };
+        let timeout_ms = (clamped * 3.0 + 40.0).round().clamp(40.0, 1000.0) as u32;
+        let adaptive = if clamped <= 25.0 {
+            AT_ADAPTIVE_TIMING_OFF
+        } else if clamped <= 80.0 {
+            AT_ADAPTIVE_TIMING_AUTO1
+        } else {
+            AT_ADAPTIVE_TIMING_AUTO2
+        };
+        vec![build_at_set_timeout(timeout_ms), adaptive.to_string()]
     }
 
     /// Parses a raw ELM327 response into normalized data lines or a typed [`ElmError`].
@@ -442,6 +483,35 @@ mod tests {
                 wifi.capabilities(),
             )
             .qualified_for_flashing
+        );
+    }
+
+    #[test]
+    fn link_trim_stpx_fast_path_and_timeout_tuning_work() {
+        let mut driver = Elm327Driver::new();
+        assert!(driver.init_sequence().contains(&"ATCAF1"));
+        assert!(driver.stn_fast_init_sequence().contains(&"ATCAF1"));
+        assert_eq!(driver.build_fast_pid_request(&[0x0C, 0x0D]), "010C0D");
+
+        assert!(driver.detect_stn_from_response("STN2120 v5.6 OBDLink EX"));
+        assert_eq!(
+            driver.build_fast_pid_request(&[0x0C, 0x0D]),
+            "STPX d:010C0D, r:1"
+        );
+        driver.disable_stn_stpx();
+        assert_eq!(driver.build_fast_pid_request(&[0x0C, 0x0D]), "010C0D");
+
+        assert_eq!(
+            driver.build_timeout_tuning_commands(10.0),
+            vec!["ATST12", "ATAT0"]
+        );
+        assert_eq!(
+            driver.build_timeout_tuning_commands(50.0),
+            vec!["ATST30", "ATAT1"]
+        );
+        assert_eq!(
+            driver.build_timeout_tuning_commands(120.0),
+            vec!["ATST64", "ATAT2"]
         );
     }
 }

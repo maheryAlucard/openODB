@@ -1,6 +1,6 @@
 //! Manufacturer-specific DTC overlay packs selected automatically by VIN WMI prefix.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum OemGroup {
     VwAudiGroup,
     BmwMini,

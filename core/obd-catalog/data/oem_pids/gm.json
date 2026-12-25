@@ -1,0 +1,56 @@
+{
+  "oem": "GmChevrolet",
+  "display_name": "GM / Chevrolet / Cadillac",
+  "pids": [
+    {
+      "did": "0x2301",
+      "short_name": "GM_OIL_T",
+      "plain_name": "Engine Oil Temperature",
+      "unit": "°C",
+      "ecu_header": "7E0",
+      "formula": { "scale": 1.0, "offset": -40.0, "signed": false, "byte_len": 1 },
+      "min_normal": 65.0,
+      "max_normal": 125.0
+    },
+    {
+      "did": "0x2302",
+      "short_name": "GM_DPF_SOOT",
+      "plain_name": "DPF Soot Load",
+      "unit": "g",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.1, "offset": 0.0, "signed": false, "byte_len": 2 },
+      "min_normal": 0.0,
+      "max_normal": 45.0
+    },
+    {
+      "did": "0x2303",
+      "short_name": "GM_TRANS_T",
+      "plain_name": "Transmission Fluid Temp",
+      "unit": "°C",
+      "ecu_header": "7E1",
+      "formula": { "scale": 1.0, "offset": -40.0, "signed": false, "byte_len": 1 },
+      "min_normal": 40.0,
+      "max_normal": 110.0
+    },
+    {
+      "did": "0x2304",
+      "short_name": "GM_OIL_LIFE",
+      "plain_name": "Engine Oil Life Remaining",
+      "unit": "%",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.392157, "offset": 0.0, "signed": false, "byte_len": 1 },
+      "min_normal": 10.0,
+      "max_normal": 100.0
+    },
+    {
+      "did": "0x2305",
+      "short_name": "GM_OIL_PSI",
+      "plain_name": "Engine Oil Pressure",
+      "unit": "kPa",
+      "ecu_header": "7E0",
+      "formula": { "scale": 4.0, "offset": 0.0, "signed": false, "byte_len": 1 },
+      "min_normal": 100.0,
+      "max_normal": 550.0
+    }
+  ]
+}

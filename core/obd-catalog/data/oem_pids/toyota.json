@@ -1,0 +1,56 @@
+{
+  "oem": "ToyotaLexus",
+  "display_name": "Toyota / Lexus",
+  "pids": [
+    {
+      "did": "0x2201",
+      "short_name": "TOY_OIL_T",
+      "plain_name": "Engine Oil Temperature",
+      "unit": "°C",
+      "ecu_header": "7E0",
+      "formula": { "scale": 1.0, "offset": -40.0, "signed": false, "byte_len": 1 },
+      "min_normal": 65.0,
+      "max_normal": 120.0
+    },
+    {
+      "did": "0x2202",
+      "short_name": "TOY_DPF_SOOT",
+      "plain_name": "DPF Soot Accumulation",
+      "unit": "%",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.4, "offset": 0.0, "signed": false, "byte_len": 1 },
+      "min_normal": 0.0,
+      "max_normal": 85.0
+    },
+    {
+      "did": "0x2203",
+      "short_name": "TOY_ATF_T",
+      "plain_name": "Transmission Fluid Temp (Pan)",
+      "unit": "°C",
+      "ecu_header": "7E1",
+      "formula": { "scale": 0.1, "offset": -40.0, "signed": false, "byte_len": 2 },
+      "min_normal": 40.0,
+      "max_normal": 115.0
+    },
+    {
+      "did": "0x2204",
+      "short_name": "TOY_HV_SOC",
+      "plain_name": "Hybrid Battery State of Charge",
+      "unit": "%",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.5, "offset": 0.0, "signed": false, "byte_len": 1 },
+      "min_normal": 40.0,
+      "max_normal": 85.0
+    },
+    {
+      "did": "0x2205",
+      "short_name": "TOY_VVTI_ADV",
+      "plain_name": "VVT-i Cam Advance (Bank 1)",
+      "unit": "°",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.1, "offset": 0.0, "signed": true, "byte_len": 2 },
+      "min_normal": -10.0,
+      "max_normal": 50.0
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "oem": "VwAudiGroup",
+  "display_name": "VW / Audi / Skoda / Seat",
+  "pids": [
+    {
+      "did": "0x2001",
+      "short_name": "VAG_OIL_T",
+      "plain_name": "Engine Oil Temperature",
+      "unit": "°C",
+      "ecu_header": "7E0",
+      "formula": { "scale": 1.0, "offset": -50.0, "signed": false, "byte_len": 1 },
+      "min_normal": 60.0,
+      "max_normal": 120.0
+    },
+    {
+      "did": "0x2002",
+      "short_name": "VAG_DPF_SOOT",
+      "plain_name": "DPF Soot Mass (Measured)",
+      "unit": "g",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.01, "offset": 0.0, "signed": false, "byte_len": 2 },
+      "min_normal": 0.0,
+      "max_normal": 40.0
+    },
+    {
+      "did": "0x2003",
+      "short_name": "VAG_DSG_T",
+      "plain_name": "DSG Transmission Fluid Temp",
+      "unit": "°C",
+      "ecu_header": "7E1",
+      "formula": { "scale": 1.0, "offset": -40.0, "signed": false, "byte_len": 1 },
+      "min_normal": 40.0,
+      "max_normal": 115.0
+    },
+    {
+      "did": "0x2004",
+      "short_name": "VAG_KNOCK_RET",
+      "plain_name": "Knock Retard Cylinder 1",
+      "unit": "°",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.1, "offset": 0.0, "signed": true, "byte_len": 2 },
+      "min_normal": -6.0,
+      "max_normal": 0.0
+    },
+    {
+      "did": "0x2005",
+      "short_name": "VAG_BOOST_SPEC",
+      "plain_name": "Boost Pressure Specified",
+      "unit": "kPa",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.1, "offset": 0.0, "signed": false, "byte_len": 2 },
+      "min_normal": 90.0,
+      "max_normal": 260.0
+    }
+  ]
+}

@@ -4,6 +4,7 @@ pub mod dtc_generic;
 pub mod dtcs;
 pub mod i18n;
 pub mod oem_dtcs;
+pub mod oem_pids;
 pub mod pids;
 pub mod symptoms;
 
@@ -14,6 +15,10 @@ pub use dtcs::{
 };
 pub use i18n::{localize_dtc_summary, localize_pid_name, localize_status_label, Locale};
 pub use oem_dtcs::{find_oem_dtc, oem_dtcs_for_vin, oem_from_vin, OemDtcOverlay, OemGroup};
+pub use oem_pids::{
+    builtin_oem_pid_packs, decode_oem_pid_value, oem_pid_pack_for_group, oem_pid_pack_for_vin,
+    parse_oem_pid_pack_json, OemPidFormula, OemPidPack, OemPidSpec,
+};
 pub use pids::{all_pids, find_pid, PidCategory, PidSpec};
 pub use symptoms::{all_guided_checks, all_symptoms, GuidedCheckSpec, SymptomSpec};
 
@@ -79,7 +84,9 @@ mod tests {
 
     #[test]
     fn sae_j2012_generic_lookup_covers_over_3000_codes() {
-        assert!(SAE_J2012_GENERIC_CAPACITY >= 3_000);
+        const {
+            assert!(SAE_J2012_GENERIC_CAPACITY >= 3_000);
+        }
         assert!(lookup_sae_j2012_generic("P2138")
             .unwrap()
             .contains("Throttle/Pedal"));

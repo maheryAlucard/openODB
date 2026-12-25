@@ -1,0 +1,56 @@
+{
+  "oem": "BmwMini",
+  "display_name": "BMW / MINI",
+  "pids": [
+    {
+      "did": "0x2101",
+      "short_name": "BMW_OIL_T",
+      "plain_name": "Engine Oil Temperature",
+      "unit": "°C",
+      "ecu_header": "7E0",
+      "formula": { "scale": 1.0, "offset": -48.0, "signed": false, "byte_len": 1 },
+      "min_normal": 70.0,
+      "max_normal": 125.0
+    },
+    {
+      "did": "0x2102",
+      "short_name": "BMW_DPF_SOOT",
+      "plain_name": "DPF Soot Load",
+      "unit": "g",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.05, "offset": 0.0, "signed": false, "byte_len": 2 },
+      "min_normal": 0.0,
+      "max_normal": 45.0
+    },
+    {
+      "did": "0x2103",
+      "short_name": "BMW_ATF_T",
+      "plain_name": "ZF Transmission Fluid Temp",
+      "unit": "°C",
+      "ecu_header": "7E1",
+      "formula": { "scale": 1.0, "offset": -40.0, "signed": false, "byte_len": 1 },
+      "min_normal": 40.0,
+      "max_normal": 115.0
+    },
+    {
+      "did": "0x2104",
+      "short_name": "BMW_VANOS_IN",
+      "plain_name": "VANOS Intake Cam Angle",
+      "unit": "°",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.1, "offset": 0.0, "signed": true, "byte_len": 2 },
+      "min_normal": -15.0,
+      "max_normal": 60.0
+    },
+    {
+      "did": "0x2105",
+      "short_name": "BMW_BAT_SOC",
+      "plain_name": "12V Battery State of Charge",
+      "unit": "%",
+      "ecu_header": "7E0",
+      "formula": { "scale": 0.5, "offset": 0.0, "signed": false, "byte_len": 1 },
+      "min_normal": 60.0,
+      "max_normal": 100.0
+    }
+  ]
+}

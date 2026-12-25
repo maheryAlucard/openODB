@@ -36,6 +36,7 @@ pub struct VirtualEcuTransport {
     tick: u64,
     vin: String,
     scenario: SimScenario,
+    active_can_header: u16,
     active_dtcs: Vec<[u8; 2]>,
     pending_dtcs: Vec<[u8; 2]>,
     permanent_dtcs: Vec<[u8; 2]>,
@@ -75,6 +76,32 @@ impl VirtualEcuTransport {
         uds_dids.insert(uds_did::FLASH_COUNTER, vec![0x00, 0x01]);
         uds_dids.insert(0x0100, vec![0x01]);
 
+        // Pre-populate OEM Mode 0x22 DIDs for VAG, BMW, Toyota, and GM packs.
+        // VAG (0x2001..=0x2005)
+        uds_dids.insert(0x2001, vec![145]); // 95 °C oil temp
+        uds_dids.insert(0x2002, vec![0x05, 0xDC]); // 15.00 g DPF soot
+        uds_dids.insert(0x2003, vec![122]); // 82 °C DSG fluid
+        uds_dids.insert(0x2004, (-15i16).to_be_bytes().to_vec()); // -1.5° knock retard
+        uds_dids.insert(0x2005, 1450u16.to_be_bytes().to_vec()); // 145.0 kPa boost spec
+        // BMW (0x2101..=0x2105)
+        uds_dids.insert(0x2101, vec![146]); // 98 °C oil temp
+        uds_dids.insert(0x2102, 240u16.to_be_bytes().to_vec()); // 12.0 g DPF soot
+        uds_dids.insert(0x2103, vec![118]); // 78 °C ZF ATF temp
+        uds_dids.insert(0x2104, 180i16.to_be_bytes().to_vec()); // 18.0° VANOS intake
+        uds_dids.insert(0x2105, vec![176]); // 88.0% 12V battery SoC
+        // Toyota (0x2201..=0x2205)
+        uds_dids.insert(0x2201, vec![133]); // 93 °C oil temp
+        uds_dids.insert(0x2202, vec![70]); // 28.0% DPF soot
+        uds_dids.insert(0x2203, 1210u16.to_be_bytes().to_vec()); // 81.0 °C ATF pan temp
+        uds_dids.insert(0x2204, vec![128]); // 64.0% HV battery SoC
+        uds_dids.insert(0x2205, 140i16.to_be_bytes().to_vec()); // 14.0° VVT-i advance
+        // GM (0x2301..=0x2305)
+        uds_dids.insert(0x2301, vec![136]); // 96 °C oil temp
+        uds_dids.insert(0x2302, 165u16.to_be_bytes().to_vec()); // 16.5 g DPF soot
+        uds_dids.insert(0x2303, vec![119]); // 79 °C trans fluid temp
+        uds_dids.insert(0x2304, vec![184]); // ~72.2% oil life
+        uds_dids.insert(0x2305, vec![78]); // 312 kPa oil pressure
+
         let mut uds_flash_mem: Vec<u8> = (0..DEMO_FLASH_SIZE_BYTES)
             .map(|i| (i & 0xFF) as u8)
             .collect();
@@ -84,6 +111,7 @@ impl VirtualEcuTransport {
             tick: 0,
             vin,
             scenario,
+            active_can_header: 0x7DF,
             active_dtcs: Vec::new(),
             pending_dtcs: Vec::new(),
             permanent_dtcs: Vec::new(),
@@ -175,6 +203,13 @@ impl VirtualEcuTransport {
         self.active_dtcs = active;
         self.pending_dtcs = pending;
         self.permanent_dtcs = permanent;
+        self
+    }
+
+    pub fn with_vin(mut self, vin: impl Into<String>) -> Self {
+        let vin = vin.into();
+        self.uds_dids.insert(uds_did::VIN, vin.as_bytes().to_vec());
+        self.vin = vin;
         self
     }
 
@@ -516,6 +551,73 @@ impl VirtualEcuTransport {
         let sid = req[0];
         let nrc = |s: u8, code: u8| Self::fmt_hex_resp(&[uds_sid::NEGATIVE_RESPONSE, s, code]);
 
+        // Route TesterPresent (0x3E) and ReadDTCInformation (0x19) by addressed CAN ECU header.
+        if matches!(
+            sid,
+            uds_sid::TESTER_PRESENT | uds_sid::READ_DTC_INFORMATION
+        ) {
+            match self.active_can_header {
+                0x7DF | 0x7E0 => {}
+                0x7E1 => {
+                    // TCM
+                    if sid == uds_sid::TESTER_PRESENT {
+                        return if req.get(1).copied().unwrap_or(0) & 0x80 != 0 {
+                            "NO DATA\r>".to_string()
+                        } else {
+                            "7E00\r>".to_string()
+                        };
+                    }
+                    if req.len() < 3 || req[1] != 0x02 {
+                        return nrc(sid, 0x12);
+                    }
+                    let mask = req[2];
+                    let mut resp = vec![0x59, 0x02, 0xFF];
+                    if !matches!(self.scenario, SimScenario::HealthyCruise) && (0x08 & mask) != 0 {
+                        resp.extend_from_slice(&[0x07, 0x00, 0x00, 0x08]); // P0700
+                    }
+                    return Self::fmt_hex_resp(&resp);
+                }
+                0x7E2 => {
+                    // ABS / ESP
+                    if sid == uds_sid::TESTER_PRESENT {
+                        return if req.get(1).copied().unwrap_or(0) & 0x80 != 0 {
+                            "NO DATA\r>".to_string()
+                        } else {
+                            "7E00\r>".to_string()
+                        };
+                    }
+                    if req.len() < 3 || req[1] != 0x02 {
+                        return nrc(sid, 0x12);
+                    }
+                    let mask = req[2];
+                    let mut resp = vec![0x59, 0x02, 0xFF];
+                    if matches!(
+                        self.scenario,
+                        SimScenario::Cylinder1Misfire | SimScenario::WeakAlternator
+                    ) && (0x08 & mask) != 0
+                    {
+                        resp.extend_from_slice(&[0x40, 0x35, 0x00, 0x08]); // C0035
+                    }
+                    return Self::fmt_hex_resp(&resp);
+                }
+                0x760 => {
+                    // BCM (healthy)
+                    if sid == uds_sid::TESTER_PRESENT {
+                        return if req.get(1).copied().unwrap_or(0) & 0x80 != 0 {
+                            "NO DATA\r>".to_string()
+                        } else {
+                            "7E00\r>".to_string()
+                        };
+                    }
+                    if req.len() < 3 || req[1] != 0x02 {
+                        return nrc(sid, 0x12);
+                    }
+                    return Self::fmt_hex_resp(&[0x59, 0x02, 0xFF]);
+                }
+                _ => return "NO DATA\r>".to_string(),
+            }
+        }
+
         match sid {
             uds_sid::DIAGNOSTIC_SESSION_CONTROL => {
                 if req.len() < 2 {
@@ -738,12 +840,36 @@ impl VirtualEcuTransport {
 
 impl Transport for VirtualEcuTransport {
     fn send_command(&mut self, cmd: &str) -> Result<String, TransportError> {
-        let cleaned = cmd.trim().to_ascii_uppercase().replace(' ', "");
+        let raw_trimmed = cmd.trim().to_ascii_uppercase();
+        // Support STN11xx direct transmit: `STPX d:<hex>, r:1`
+        if let Some(rest) = raw_trimmed.strip_prefix("STPX") {
+            if let Some(after_d) = rest.trim().strip_prefix("D:") {
+                let payload = after_d.split(',').next().unwrap_or("").trim();
+                return self.send_command(payload);
+            }
+        }
+
+        let cleaned = raw_trimmed.replace(' ', "");
         self.tick = self.tick.wrapping_add(1);
 
+        if let Some(hex) = cleaned.strip_prefix("ATSH") {
+            if let Ok(hdr) = u16::from_str_radix(hex, 16) {
+                self.active_can_header = hdr;
+                return Ok("OK\r>".to_string());
+            }
+        }
+
         match cleaned.as_str() {
-            "ATZ" => Ok("ELM327 v2.3 (OpenOBD Virtual ECU)\r>".to_string()),
-            "ATE0" | "ATL0" | "ATS0" | "ATH0" | "ATSP0" | "ATAT0" => Ok("OK\r>".to_string()),
+            "ATZ" => {
+                self.active_can_header = 0x7DF;
+                Ok("ELM327 v2.3 (OpenOBD Virtual ECU)\r>".to_string())
+            }
+            "ATE0" | "ATL0" | "ATS0" | "ATH0" | "ATCAF1" | "ATSP0" | "ATAT0" | "ATAT1"
+            | "ATAT2" => Ok("OK\r>".to_string()),
+            c if c.starts_with("ATST") || c.starts_with("STBR") || c.starts_with("STPT") => {
+                Ok("OK\r>".to_string())
+            }
+            "STI" => Ok("?\r>".to_string()),
             "ATRV" => Ok(format!("{:.1}V\r>", self.voltage_v)),
             "ATDPN" => Ok("A6\r>".to_string()),
             "03" => Ok(Self::format_dtc_response(0x43, &self.active_dtcs)),
@@ -1159,5 +1285,45 @@ mod tests {
         let readback = FlashTransferEngine::backup_stock_rom(&mut ecu, &profile, &ok_preflight)
             .expect("readback backup should succeed");
         assert_eq!(readback.data, stage1_image);
+    }
+
+    #[test]
+    fn simulator_supports_multi_ecu_module_scan_and_oem_dids() {
+        use obd_engine::{scan_all_modules, COMMON_CAN_MODULES};
+        use obd_protocol::{decode_read_did_response, encode_read_did, format_frame_hex};
+
+        let mut ecu = VirtualEcuTransport::with_scenario(SimScenario::Cylinder1Misfire);
+        let results = scan_all_modules(&mut ecu, COMMON_CAN_MODULES);
+        assert_eq!(results.len(), COMMON_CAN_MODULES.len());
+
+        let ecm = results.iter().find(|m| m.short_name == "ECM").unwrap();
+        assert!(ecm.responding);
+        assert!(ecm.dtcs.iter().any(|d| d.code == "P0301"));
+
+        let tcm = results.iter().find(|m| m.short_name == "TCM").unwrap();
+        assert!(tcm.responding);
+        assert!(tcm.dtcs.iter().any(|d| d.code == "P0700"));
+
+        let abs = results.iter().find(|m| m.short_name == "ABS").unwrap();
+        assert!(abs.responding);
+        assert!(abs.dtcs.iter().any(|d| d.code == "C0035"));
+
+        let bcm = results.iter().find(|m| m.short_name == "BCM").unwrap();
+        assert!(bcm.responding);
+        assert!(bcm.dtcs.is_empty());
+
+        let srs = results.iter().find(|m| m.short_name == "SRS").unwrap();
+        assert!(!srs.responding);
+
+        // Pre-populated OEM Mode 0x22 DIDs respond cleanly.
+        let raw = ecu
+            .send_command(&format_frame_hex(&encode_read_did(0x2001)))
+            .unwrap();
+        let bytes = parse_hex_bytes(&normalize_response_lines(&raw)[0]).unwrap();
+        assert_eq!(decode_read_did_response(0x2001, &bytes).unwrap(), vec![145]);
+
+        // STPX wrapper unwraps and executes Mode 01 request.
+        let stpx_raw = ecu.send_command("STPX d:010C0D, r:1").unwrap();
+        assert!(stpx_raw.starts_with("410C"));
     }
 }

@@ -8,6 +8,8 @@ pub const AT_LINEFEEDS_OFF: &str = "ATL0";
 pub const AT_SPACES_OFF: &str = "ATS0";
 /// Hide CAN/OBD headers during standard PID reads.
 pub const AT_HEADERS_OFF: &str = "ATH0";
+/// Enable CAN Auto Formatting (`ATCAF1`) for compact ISO-TP framing.
+pub const AT_CAN_AUTO_FORMATTING_ON: &str = "ATCAF1";
 /// Automatically negotiate the vehicle's OBD-II protocol.
 pub const AT_AUTO_PROTOCOL: &str = "ATSP0";
 /// Read vehicle battery voltage directly from the adapter pin.
@@ -16,6 +18,10 @@ pub const AT_VOLTAGE: &str = "ATRV";
 pub const AT_PROTOCOL_NUMBER: &str = "ATDPN";
 /// Disable adaptive timing for deterministic low-latency polling (optional).
 pub const AT_ADAPTIVE_TIMING_OFF: &str = "ATAT0";
+/// Enable adaptive timing mode 1 (default balanced timeout tuning).
+pub const AT_ADAPTIVE_TIMING_AUTO1: &str = "ATAT1";
+/// Enable adaptive timing mode 2 (aggressive timeout tuning for slow buses/clones).
+pub const AT_ADAPTIVE_TIMING_AUTO2: &str = "ATAT2";
 /// STN11xx / OBDLink adapter identification command.
 pub const ST_IDENTIFY: &str = "STI";
 /// STN11xx / OBDLink high-speed UART baud rate command (115200 bps).
@@ -25,10 +31,22 @@ pub const ST_EXTENDED_TIMEOUT: &str = "STPT200";
 /// STN11xx / OBDLink direct protocol transmit command prefix.
 pub const ST_PROTOCOL_TX: &str = "STPX";
 
+/// Builds an ELM327 `ATSTxx` timeout command in 4 ms steps (clamped to `0x01..=0xFF`).
+pub fn build_at_set_timeout(timeout_ms: u32) -> String {
+    let steps = timeout_ms.div_ceil(4).clamp(0x01, 0xFF);
+    format!("ATST{steps:02X}")
+}
+
 /// Builds an STN11xx / OBDLink fast-path `STPX` transmit command.
 pub fn build_stn_stpx_command(hex_payload: &str) -> String {
     let cleaned = hex_payload.trim().to_ascii_uppercase().replace(' ', "");
     format!("{ST_PROTOCOL_TX} d:{cleaned}, r:1")
+}
+
+/// Builds an STN11xx / OBDLink `STPX` fast-path command for one or more Mode 01 PIDs.
+pub fn build_stn_stpx_pid_command(pids: &[u8]) -> String {
+    let payload = build_mode01_batch_command(pids);
+    build_stn_stpx_command(&payload)
 }
 
 /// Maximum number of Mode 01 PIDs batched into a single CAN request.
