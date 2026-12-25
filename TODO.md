@@ -24,10 +24,10 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Mode `02` freeze-frame snapshot decoding linked to triggering DTC
 - [x] Mode `06` on-board monitoring test results (misfire counters, O2/catalyst margin — wired end-to-end via FFI & Diagnose UI)
 - [x] Mode `01` PID `01` readiness monitor status & MIL lamp bitmask
-- [ ] Mode `09` calibration ID (`04`), ECU name (`0A`), and CVN (`06`) decoders
+- [x] Mode `09` calibration ID (`04`), ECU name (`0A`), and CVN (`06`) decoders
 - [x] Clone ELM327 quirk handling (single-PID fallback when a dongle rejects batching; adaptive timing `ATST`/`ATAT` and missing `ATS0` still planned)
-- [ ] STN11xx / OBDLink fast-path optimization (`STPX`, higher baud rates, extended timeouts)
-- [ ] KWP2000 / ISO 9141-2 header and frame handling for older pre-2008 vehicles
+- [x] STN11xx / OBDLink fast-path optimization (`STPX`, higher baud rates, extended timeouts)
+- [x] KWP2000 / ISO 9141-2 header and frame handling for older pre-2008 vehicles
 
 ## Phase 2: Knowledge Catalog & Universal Smart Finder
 - [x] Initial curated catalog: 14 core PIDs, 15 high-frequency DTCs, 7 symptoms, 4 guided checks
@@ -45,11 +45,11 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] `AdaptiveScheduler` with `Fast` (50 ms), `Medium` (250 ms), `Slow` (2000 ms), `OnDemand` tiers and staleness-first batching
 - [x] Fixed-capacity `TelemetryRingBuffer` with O(1) push and single-pass min/max/avg stats
 - [x] `VirtualEcuTransport` simulating AT init, evolving Mode `01` telemetry, Mode `03`/`04` DTCs, and Mode `0902` VIN
-- [ ] Add per-PID EMA smoothing and rate-of-change / spike detection alerts
+- [x] Add per-PID EMA smoothing and rate-of-change / spike detection alerts (`SignalFilter` in `obd-engine`)
 - [x] Add adaptive backoff & auto-reconnect state machine for flaky Bluetooth/Wi-Fi adapters (`ReconnectStateMachine` in `obd-engine` + live backoff recovery in `ObdCoreBridge`)
 - [x] Add scenario presets to `obd-sim` (Healthy Cruise, Overheating, Cylinder 1 Misfire, Weak Alternator, Lean Fuel Trim)
-- [ ] Add replay transport reading recorded CSV/JSON sessions through the live engine
-- [ ] Add downsampling (LTTB algorithm) in `obd-engine` for rendering multi-hour charts smoothly
+- [x] Add replay transport reading recorded CSV/JSON sessions through the live engine (`ReplayTransport::from_csv` in `obd-engine`)
+- [x] Add downsampling (LTTB algorithm) in `obd-engine` for rendering multi-hour charts smoothly (`downsample_lttb`)
 
 ## Phase 4: Android Transports & 1-Tap Auto-Connect
 - [x] `ObdTransport` interface and stubs for BT Classic, BLE, USB Serial, and Wi-Fi TCP
