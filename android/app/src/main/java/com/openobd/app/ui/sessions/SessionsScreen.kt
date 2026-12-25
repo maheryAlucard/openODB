@@ -3,6 +3,7 @@ package com.openobd.app.ui.sessions
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -18,7 +20,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,7 +47,41 @@ fun SessionsScreen(
     val vin by bridge.vin.collectAsState()
     val transportName by bridge.activeTransportName.collectAsState()
     val recording by bridge.recordingState.collectAsState()
+    val savedVehicles by bridge.savedVehicles.collectAsState()
     var exportStatus by remember { mutableStateOf<String?>(null) }
+    var editingVin by remember { mutableStateOf<String?>(null) }
+    var editingLabel by remember { mutableStateOf("") }
+
+    if (editingVin != null) {
+        AlertDialog(
+            onDismissRequest = { editingVin = null },
+            title = { Text("Rename Vehicle") },
+            text = {
+                OutlinedTextField(
+                    value = editingLabel,
+                    onValueChange = { editingLabel = it },
+                    label = { Text("Vehicle nickname") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        bridge.renameVehicle(editingVin!!, editingLabel)
+                        editingVin = null
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingVin = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     val csvExporter = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv"),
@@ -189,15 +227,22 @@ fun SessionsScreen(
             )
         }
 
-        items(bridge.savedVehicles, key = { it.vin }) { v ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+        items(savedVehicles, key = { it.vin }) { v ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        editingVin = v.vin
+                        editingLabel = v.label
+                    },
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(v.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text("VIN: ${v.vin}", style = MaterialTheme.typography.bodySmall)
-                    Text("${v.adapterName} · ${v.lastConnected}", style = MaterialTheme.typography.labelSmall)
+                    Text("${v.adapterName} · ${v.lastConnected} (tap to rename)", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

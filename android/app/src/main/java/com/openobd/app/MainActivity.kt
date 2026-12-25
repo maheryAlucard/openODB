@@ -9,7 +9,7 @@ import com.openobd.app.ui.navigation.AppNavHost
 import com.openobd.app.ui.theme.OpenObdTheme
 
 class MainActivity : ComponentActivity() {
-    private val coreBridge = ObdCoreBridge()
+    private val coreBridge by lazy { ObdCoreBridge(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
