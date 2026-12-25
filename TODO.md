@@ -89,3 +89,39 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [ ] Field test matrix across physical adapters (genuine OBDLink/STN, cheap ELM327 v1.5 BT, BLE 4.0 dongle, CH340 USB, Wi-Fi clone)
 - [ ] Field test matrix across vehicle protocols (CAN 11-bit 500k, CAN 29-bit, ISO 9141-2, KWP2000)
 - [x] Add ProGuard/R8 release rules, signing setup, crash-free offline diagnostics, and F-Droid / Play Store release checklist (`RELEASE_CHECKLIST.md`)
+
+## Phase 8: Tuning Companion & Performance Telemetry (Standard OBD-II / ELM327)
+- [ ] **Step 8.1 — Tuning & Performance Engine (`obd-engine` + `obd-ffi`)**:
+  - Add `PerformanceTracker` in `core/obd-engine` for acceleration timers (`0–60 km/h`, `0–100 km/h`, `100–200 km/h`, `0–60 mph`, `60–130 mph`, `1/8 mile`, `1/4 mile` ET & trap speed) with automatic launch and rolling-start detection
+  - Add `VirtualDyno` estimator in `core/obd-engine` computing smoothed WHP & torque curves (Nm / lb-ft) from speed/RPM + vehicle weight, aero, and drivetrain loss, with WOT pull detection
+  - Add `TunerLogProfile` presets (Turbo Stage 1/2 Pull, NA Timing & Fueling, Knock & Fuel Trim Health) configuring `AdaptiveScheduler` for max sample rate on tuning-critical PIDs
+  - Expose new types/APIs via `core/obd-ffi` with full Rust unit tests
+- [ ] **Step 8.2 — Tuner CSV Export, Pre/Post-Tune Health Check & WOT Simulator**:
+  - Add Datazap / MegaLogViewer-compatible wide-table CSV exporter with synchronized timestamp rows and tuner-standard headers
+  - Add `Pre-Tune & Post-Tune Health Check` guided flow in `core/obd-catalog` (checks zero misfire/fuel DTCs, STFT/LTFT within `±8%`, battery voltage, coolant operating temp, IAT/boost sanity)
+  - Add `WotPull` / `Stage1Boost` scenario preset in `core/obd-sim` for offline testing without a vehicle
+- [ ] **Step 8.3 — Android Performance & Tuning Companion UI**:
+  - Add a Performance & Tuning screen with live acceleration timer card and best-run history
+  - Add Virtual Dyno pull recorder with Compose `Canvas` HP/Torque curve chart and vehicle weight/aero settings in `GarageRepository`
+  - Add 1-tap Tuner Log mode (high-rate Boost / AFR / Timing / Fuel Trim strip + direct Datazap CSV export)
+
+## Phase 9: UDS (ISO 14229) Diagnostics, ECU Info & Safe Coding/Adaptations
+- [ ] **Step 9.1 — Bidirectional ISO-TP (ISO 15765-2) Framing (`obd-protocol`)**:
+  - Implement ISO-TP TX segmentation (SF, FF, CF) and Flow Control (`FC`) handling (`CTS`, `WAIT`, `OVFLW`, block size, `STmin`) for reliable multi-frame requests
+- [ ] **Step 9.2 — UDS (ISO 14229) Core Protocol & Simulator (`obd-protocol` + `obd-sim`)**:
+  - Implement UDS request/response codecs and Negative Response Code (`0x7F` NRC) decoder for `0x10` DiagnosticSessionControl, `0x11` ECUReset, `0x19` ReadDTCInformation, `0x22` ReadDataByIdentifier, `0x27` SecurityAccess, `0x2E` WriteDataByIdentifier, `0x31` RoutineControl, and `0x3E` TesterPresent
+  - Add mock UDS ECU responder in `core/obd-sim` for end-to-end automated testing
+- [ ] **Step 9.3 — Extended ECU Identification & Safe Service/Adaptation Flows (Android + FFI)**:
+  - Read extended ECU identity via UDS `0x22` (HW/SW part numbers, Calibration ID, Bootloader ID, Flash Counter) and display in an ECU Info card
+  - Add guarded service & adaptation routines (battery >= 12.2 V + ignition-on/engine-off checks): throttle body adaptation, service interval reset, BMS battery registration, and safe DID coding toggles
+
+## Phase 10: ECU Flasher Architecture & Safety Guardrails (Platform-Specific Stage 1 / Stage 2)
+- [ ] **Step 10.1 — Hardware Qualification & Pre-Flash Safety Interlocks**:
+  - Add adapter qualification in `obd-elm327` / Android transports: block flashing on cheap/clone ELM327 BT dongles; require verified wired/high-buffer hardware (OBDLink EX / STN21xx / USB J2534 / DoIP-ENET)
+  - Add `FlashPreflightCheck` interlocks enforcing battery voltage >= 12.5 V, RPM == 0, speed == 0, link stability test, and explicit user acknowledgment
+- [ ] **Step 10.2 — UDS Flash Transfer State Machine & Backup Engine (`obd-protocol` + `obd-engine`)**:
+  - Implement `0x34` RequestDownload, `0x35` RequestUpload (mandatory full stock ROM backup), `0x36` TransferData (block sequence & retry), and `0x37` RequestTransferExit
+  - Define pluggable `EcuTargetProfile` trait (memory map, sector erase routines, checksum verification/correction, seed-key plugin interface)
+- [ ] **Step 10.3 — First Supported Open-Source ECU Target & Flash UI (Opt-In)**:
+  - Add support for one well-documented open-source ECU family (user-supplied verified `.bin` files only; no blind auto-generated maps)
+  - Build guarded ECU Flash UI with mandatory stock backup, step-by-step progress, interrupted-transfer recovery mode, and flash audit logging
