@@ -46,7 +46,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] Fixed-capacity `TelemetryRingBuffer` with O(1) push and single-pass min/max/avg stats
 - [x] `VirtualEcuTransport` simulating AT init, evolving Mode `01` telemetry, Mode `03`/`04` DTCs, and Mode `0902` VIN
 - [ ] Add per-PID EMA smoothing and rate-of-change / spike detection alerts
-- [ ] Add adaptive backoff & auto-reconnect state machine for flaky Bluetooth/Wi-Fi adapters
+- [x] Add adaptive backoff & auto-reconnect state machine for flaky Bluetooth/Wi-Fi adapters (`ReconnectStateMachine` in `obd-engine` + live backoff recovery in `ObdCoreBridge`)
 - [x] Add scenario presets to `obd-sim` (Healthy Cruise, Overheating, Cylinder 1 Misfire, Weak Alternator, Lean Fuel Trim)
 - [ ] Add replay transport reading recorded CSV/JSON sessions through the live engine
 - [ ] Add downsampling (LTTB algorithm) in `obd-engine` for rendering multi-hour charts smoothly
@@ -77,8 +77,8 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [ ] Add tablet / Android Auto / landscape split-pane responsive layouts
 
 ## Phase 6: Logging, Telemetry Export & Extensions
-- [ ] Persist sessions, snapshots, and DTC history locally (Room or SQLite via Rust)
-- [x] Export recorded trips to CSV via Android Storage Access Framework (JSON export still planned)
+- [x] Persist sessions, snapshots, and DTC history locally (zero-dependency SQLite `SessionDatabase` on Android)
+- [x] Export recorded trips to CSV & JSON via Android Storage Access Framework (active and saved SQLite sessions)
 - [x] Shareable Vehicle Health Report summary (plain-text share sheet; PDF export still planned)
 - [ ] Optional Home Assistant / MQTT / webhook telemetry publisher (replacing AndrOBD's APK plugin IPC with lightweight config)
 - [ ] Optional GPS speed/altitude/route correlation with explicit opt-in permission
