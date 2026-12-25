@@ -6,7 +6,9 @@ import com.openobd.app.model.DtcGroup
 import com.openobd.app.model.DtcUi
 import com.openobd.app.model.GuidedCheckUi
 import com.openobd.app.model.LiveSensorUi
+import com.openobd.app.model.ReadinessUi
 import com.openobd.app.model.SearchCategory
+import com.openobd.app.model.SimScenarioUi
 import com.openobd.app.model.SmartFinderResult
 import com.openobd.app.model.VehicleProfileUi
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +26,9 @@ import uniffi.obd_ffi.FfiDtcReport
 import uniffi.obd_ffi.FfiDtcSeverity
 import uniffi.obd_ffi.FfiDtcStatus
 import uniffi.obd_ffi.FfiPollPriority
+import uniffi.obd_ffi.FfiReadinessStatus
 import uniffi.obd_ffi.FfiSearchKind
+import uniffi.obd_ffi.FfiSimScenario
 import uniffi.obd_ffi.ObdEngineHandle
 
 /**
@@ -46,6 +50,15 @@ class ObdCoreBridge {
 
     private val _dtcs = MutableStateFlow<List<DtcUi>>(emptyList())
     val dtcs: StateFlow<List<DtcUi>> = _dtcs.asStateFlow()
+
+    private val _readiness = MutableStateFlow<ReadinessUi?>(null)
+    val readiness: StateFlow<ReadinessUi?> = _readiness.asStateFlow()
+
+    private val _supportedPidCount = MutableStateFlow(0)
+    val supportedPidCount: StateFlow<Int> = _supportedPidCount.asStateFlow()
+
+    private val _activeScenario = MutableStateFlow(SimScenarioUi.MISFIRE)
+    val activeScenario: StateFlow<SimScenarioUi> = _activeScenario.asStateFlow()
 
     val guidedChecks: List<GuidedCheckUi> = engine.guidedChecks().map { c ->
         GuidedCheckUi(
@@ -81,12 +94,28 @@ class ObdCoreBridge {
             disconnect()
             return
         }
+        connectScenario(_activeScenario.value)
+    }
 
+    fun selectSimScenario(scenario: SimScenarioUi) {
+        _activeScenario.value = scenario
+        if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) {
+            connectScenario(scenario)
+        }
+    }
+
+    private fun connectScenario(scenario: SimScenarioUi) {
+        pollJob?.cancel()
+        pollJob = null
         _connectionStatus.value = ConnectionStatus.CONNECTING
         scope.launch {
             runCatching {
-                val detectedVin = engine.connectSimulator()
+                val detectedVin = engine.connectSimulatorScenario(scenario.toFfi())
                 _vin.value = detectedVin
+
+                val discovered = engine.discoverSupportedPids()
+                _supportedPidCount.value = discovered.size
+                _readiness.value = engine.readReadiness().toUi()
 
                 trackedSubscriptions.forEach { (pid, priority) ->
                     engine.subscribePid(pid.toUByte(), priority)
@@ -141,6 +170,8 @@ class ObdCoreBridge {
         pollJob = null
         scope.launch {
             engine.disconnect()
+            _readiness.value = null
+            _supportedPidCount.value = 0
             _connectionStatus.value = ConnectionStatus.DISCONNECTED
         }
     }
@@ -150,6 +181,7 @@ class ObdCoreBridge {
             runCatching {
                 engine.clearDtcs()
                 _dtcs.value = engine.scanDtcs().map { it.toUi() }
+                _readiness.value = engine.readReadiness().toUi()
             }
         }
     }
@@ -179,6 +211,21 @@ class ObdCoreBridge {
         scope.cancel()
     }
 
+    private fun SimScenarioUi.toFfi(): FfiSimScenario = when (this) {
+        SimScenarioUi.HEALTHY -> FfiSimScenario.HEALTHY_CRUISE
+        SimScenarioUi.OVERHEATING -> FfiSimScenario.OVERHEATING
+        SimScenarioUi.MISFIRE -> FfiSimScenario.CYLINDER1_MISFIRE
+        SimScenarioUi.WEAK_BATTERY -> FfiSimScenario.WEAK_ALTERNATOR
+        SimScenarioUi.LEAN_TRIM -> FfiSimScenario.LEAN_FUEL_TRIM
+    }
+
+    private fun FfiReadinessStatus.toUi(): ReadinessUi = ReadinessUi(
+        milOn = milOn,
+        dtcCount = dtcCount.toInt() and 0xFF,
+        readyCount = readyCount.toInt() and 0xFF,
+        supportedCount = supportedCount.toInt() and 0xFF,
+    )
+
     private fun FfiDtcReport.toUi(): DtcUi = DtcUi(
         code = code,
         group = when (status) {
@@ -203,6 +250,7 @@ class ObdCoreBridge {
     private fun isValueWarning(pid: Int, value: Double): Boolean = when (pid) {
         0x05 -> value >= 105.0
         0x42 -> value < 12.2 || value > 14.9
+        0x06 -> value >= 12.0 || value <= -12.0
         else -> false
     }
 

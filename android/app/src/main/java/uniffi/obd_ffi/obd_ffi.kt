@@ -738,6 +738,12 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -767,13 +773,19 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_obd_ffi_fn_method_obdenginehandle_connect_simulator(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_connect_simulator_scenario(`ptr`: Pointer,`scenario`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_disconnect(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_discover_supported_pids(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_get_history(`ptr`: Pointer,`pid`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_guided_checks(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_poll_once(`ptr`: Pointer,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_read_readiness(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_scan_dtcs(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -901,13 +913,19 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_connect_simulator(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_connect_simulator_scenario(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_disconnect(
+    ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_discover_supported_pids(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_get_history(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_guided_checks(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_poll_once(
+    ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_read_readiness(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_scan_dtcs(
     ): Short
@@ -944,7 +962,13 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_connect_simulator() != 2040.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_connect_simulator_scenario() != 27678.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_disconnect() != 53114.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_discover_supported_pids() != 6010.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_get_history() != 51138.toShort()) {
@@ -954,6 +978,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_poll_once() != 32073.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_read_readiness() != 36638.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_scan_dtcs() != 50732.toShort()) {
@@ -1110,6 +1137,29 @@ public object FfiConverterDouble: FfiConverter<Double, Double> {
 
     override fun write(value: Double, buf: ByteBuffer) {
         buf.putDouble(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean {
+        return value.toInt() != 0
+    }
+
+    override fun read(buf: ByteBuffer): Boolean {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: Boolean): Byte {
+        return if (value) 1.toByte() else 0.toByte()
+    }
+
+    override fun allocationSize(value: Boolean) = 1UL
+
+    override fun write(value: Boolean, buf: ByteBuffer) {
+        buf.put(lower(value))
     }
 }
 
@@ -1360,13 +1410,19 @@ public interface ObdEngineHandleInterface {
     
     fun `connectSimulator`(): kotlin.String
     
+    fun `connectSimulatorScenario`(`scenario`: FfiSimScenario): kotlin.String
+    
     fun `disconnect`()
+    
+    fun `discoverSupportedPids`(): kotlin.ByteArray
     
     fun `getHistory`(`pid`: kotlin.UByte): List<FfiSample>
     
     fun `guidedChecks`(): List<FfiGuidedCheck>
     
     fun `pollOnce`(`nowMs`: kotlin.ULong): List<FfiLiveReading>
+    
+    fun `readReadiness`(): FfiReadinessStatus
     
     fun `scanDtcs`(): List<FfiDtcReport>
     
@@ -1497,6 +1553,19 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     }
     
 
+    
+    @Throws(FfiException::class)override fun `connectSimulatorScenario`(`scenario`: FfiSimScenario): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_connect_simulator_scenario(
+        it, FfiConverterTypeFfiSimScenario.lower(`scenario`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `disconnect`()
         = 
     callWithPointer {
@@ -1506,6 +1575,19 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
 }
     }
     
+    
+
+    
+    @Throws(FfiException::class)override fun `discoverSupportedPids`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_discover_supported_pids(
+        it, _status)
+}
+    }
+    )
+    }
     
 
     override fun `getHistory`(`pid`: kotlin.UByte): List<FfiSample> {
@@ -1539,6 +1621,19 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_poll_once(
         it, FfiConverterULong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `readReadiness`(): FfiReadinessStatus {
+            return FfiConverterTypeFfiReadinessStatus.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_read_readiness(
+        it, _status)
 }
     }
     )
@@ -1781,6 +1876,86 @@ public object FfiConverterTypeFfiLiveReading: FfiConverterRustBuffer<FfiLiveRead
             FfiConverterDouble.write(value.`value`, buf)
             FfiConverterString.write(value.`unit`, buf)
             FfiConverterULong.write(value.`timestampMs`, buf)
+    }
+}
+
+
+
+data class FfiMonitorStatus (
+    var `name`: kotlin.String, 
+    var `supported`: kotlin.Boolean, 
+    var `complete`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMonitorStatus: FfiConverterRustBuffer<FfiMonitorStatus> {
+    override fun read(buf: ByteBuffer): FfiMonitorStatus {
+        return FfiMonitorStatus(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMonitorStatus) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterBoolean.allocationSize(value.`supported`) +
+            FfiConverterBoolean.allocationSize(value.`complete`)
+    )
+
+    override fun write(value: FfiMonitorStatus, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterBoolean.write(value.`supported`, buf)
+            FfiConverterBoolean.write(value.`complete`, buf)
+    }
+}
+
+
+
+data class FfiReadinessStatus (
+    var `milOn`: kotlin.Boolean, 
+    var `dtcCount`: kotlin.UByte, 
+    var `readyCount`: kotlin.UByte, 
+    var `supportedCount`: kotlin.UByte, 
+    var `monitors`: List<FfiMonitorStatus>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiReadinessStatus: FfiConverterRustBuffer<FfiReadinessStatus> {
+    override fun read(buf: ByteBuffer): FfiReadinessStatus {
+        return FfiReadinessStatus(
+            FfiConverterBoolean.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterSequenceTypeFfiMonitorStatus.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiReadinessStatus) = (
+            FfiConverterBoolean.allocationSize(value.`milOn`) +
+            FfiConverterUByte.allocationSize(value.`dtcCount`) +
+            FfiConverterUByte.allocationSize(value.`readyCount`) +
+            FfiConverterUByte.allocationSize(value.`supportedCount`) +
+            FfiConverterSequenceTypeFfiMonitorStatus.allocationSize(value.`monitors`)
+    )
+
+    override fun write(value: FfiReadinessStatus, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`milOn`, buf)
+            FfiConverterUByte.write(value.`dtcCount`, buf)
+            FfiConverterUByte.write(value.`readyCount`, buf)
+            FfiConverterUByte.write(value.`supportedCount`, buf)
+            FfiConverterSequenceTypeFfiMonitorStatus.write(value.`monitors`, buf)
     }
 }
 
@@ -2088,6 +2263,39 @@ public object FfiConverterTypeFfiSearchKind: FfiConverterRustBuffer<FfiSearchKin
 
 
 
+enum class FfiSimScenario {
+    
+    HEALTHY_CRUISE,
+    OVERHEATING,
+    CYLINDER1_MISFIRE,
+    WEAK_ALTERNATOR,
+    LEAN_FUEL_TRIM;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSimScenario: FfiConverterRustBuffer<FfiSimScenario> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiSimScenario.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiSimScenario) = 4UL
+
+    override fun write(value: FfiSimScenario, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 /**
  * @suppress
  */
@@ -2193,6 +2401,34 @@ public object FfiConverterSequenceTypeFfiLiveReading: FfiConverterRustBuffer<Lis
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiLiveReading.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiMonitorStatus: FfiConverterRustBuffer<List<FfiMonitorStatus>> {
+    override fun read(buf: ByteBuffer): List<FfiMonitorStatus> {
+        val len = buf.getInt()
+        return List<FfiMonitorStatus>(len) {
+            FfiConverterTypeFfiMonitorStatus.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiMonitorStatus>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiMonitorStatus.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiMonitorStatus>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiMonitorStatus.write(it, buf)
         }
     }
 }

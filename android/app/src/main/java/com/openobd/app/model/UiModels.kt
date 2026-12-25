@@ -64,3 +64,18 @@ data class VehicleProfileUi(
     val adapterName: String,
     val lastConnected: String,
 )
+
+data class ReadinessUi(
+    val milOn: Boolean,
+    val dtcCount: Int,
+    val readyCount: Int,
+    val supportedCount: Int,
+)
+
+enum class SimScenarioUi(val label: String) {
+    MISFIRE("Misfire"),
+    OVERHEATING("Overheating"),
+    WEAK_BATTERY("Weak Battery"),
+    LEAN_TRIM("Lean Trim"),
+    HEALTHY("Healthy"),
+}
