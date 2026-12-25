@@ -1,5 +1,10 @@
 package com.openobd.app.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AssistChip
@@ -26,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,10 +45,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
 import com.openobd.app.model.LiveSensorUi
+import com.openobd.app.model.PairedDeviceUi
 import com.openobd.app.model.SimScenarioUi
 import java.util.Locale
 
@@ -72,12 +82,38 @@ fun HomeScreen(
     var wifiHost by remember { mutableStateOf("192.168.0.10") }
     var wifiPort by remember { mutableStateOf("35000") }
     var btMac by remember { mutableStateOf("") }
+    var pairedDevices by remember { mutableStateOf<List<PairedDeviceUi>>(emptyList()) }
+    var hasBtPermission by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+                    PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            },
+        )
+    }
+
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            grants[Manifest.permission.BLUETOOTH_CONNECT] == true
+        } else {
+            true
+        }
+        hasBtPermission = granted
+        if (granted) {
+            pairedDevices = bridge.listPairedBluetoothDevices(context)
+        }
+    }
 
     if (showConnectSheet) {
         ModalBottomSheet(onDismissRequest = { showConnectSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -124,27 +160,114 @@ fun HomeScreen(
                     Text("Connect Wi-Fi Adapter")
                 }
 
-                Text("Bluetooth Classic (MAC)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Bluetooth (Classic & BLE)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TextButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBtPermission) {
+                                btPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.BLUETOOTH_CONNECT,
+                                        Manifest.permission.BLUETOOTH_SCAN,
+                                    ),
+                                )
+                            } else {
+                                pairedDevices = bridge.listPairedBluetoothDevices(context)
+                            }
+                        },
+                    ) {
+                        Text(if (hasBtPermission) "Load Paired" else "Grant BT")
+                    }
+                }
+
+                pairedDevices.forEach { device ->
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(device.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(device.address, style = MaterialTheme.typography.labelSmall)
+                                }
+                                if (device.isLikelyObd) {
+                                    AssistChip(onClick = {}, label = { Text("OBD") })
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        showConnectSheet = false
+                                        bridge.connectBluetooth(context, device.address)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Classic")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        showConnectSheet = false
+                                        bridge.connectBle(context, device.address)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("BLE")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = btMac,
                     onValueChange = { btMac = it },
-                    label = { Text("AA:BB:CC:DD:EE:FF") },
+                    label = { Text("Manual MAC (AA:BB:CC:DD:EE:FF)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedButton(
-                    onClick = {
-                        if (btMac.isNotBlank()) {
-                            showConnectSheet = false
-                            bridge.connectBluetooth(context, btMac)
-                        }
-                    },
-                    enabled = btMac.isNotBlank(),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Connect Bluetooth Adapter")
+                    OutlinedButton(
+                        onClick = {
+                            if (btMac.isNotBlank()) {
+                                showConnectSheet = false
+                                bridge.connectBluetooth(context, btMac)
+                            }
+                        },
+                        enabled = btMac.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("BT Classic")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (btMac.isNotBlank()) {
+                                showConnectSheet = false
+                                bridge.connectBle(context, btMac)
+                            }
+                        },
+                        enabled = btMac.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("BLE GATT")
+                    }
                 }
             }
         }
@@ -261,7 +384,14 @@ fun HomeScreen(
                             Text(if (connected) "Disconnect" else "Try Demo ECU")
                         }
                         if (!connected) {
-                            OutlinedButton(onClick = { showConnectSheet = true }) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (hasBtPermission) {
+                                        pairedDevices = bridge.listPairedBluetoothDevices(context)
+                                    }
+                                    showConnectSheet = true
+                                },
+                            ) {
                                 Text("Connect Adapter")
                             }
                         } else if (activeFaultCount > 0) {
