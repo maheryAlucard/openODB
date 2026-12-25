@@ -19,8 +19,10 @@ use obd_engine::{
 };
 use obd_protocol::{
     decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_mode06_results,
-    decode_readiness_status, decode_supported_pids, decode_vin, extract_iso_tp_payload, DtcStatus,
-    PidValue, ReadinessStatus,
+    decode_read_did_response, decode_readiness_status, decode_routine_control_response,
+    decode_session_control_response, decode_supported_pids, decode_vin, encode_read_did,
+    encode_routine_control, encode_session_control, extract_iso_tp_payload, format_frame_hex,
+    uds_did, DtcStatus, PidValue, ReadinessStatus, RoutineControlType, UdsSession,
 };
 use obd_search::{SearchHit, SearchKind, SmartFinder};
 use obd_sim::{SimScenario, VirtualEcuTransport};
@@ -68,6 +70,52 @@ pub struct Mode06TestReport {
     pub min: u16,
     pub max: u16,
     pub passed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcuIdentity {
+    pub vin: Option<String>,
+    pub hardware_number: Option<String>,
+    pub software_number: Option<String>,
+    pub app_software_id: Option<String>,
+    pub calibration_id: Option<String>,
+    pub boot_software_id: Option<String>,
+    pub flash_counter: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceRoutineKind {
+    ThrottleBodyAdaptation,
+    ServiceIntervalReset,
+    BatteryRegistration,
+}
+
+impl ServiceRoutineKind {
+    pub fn routine_id(self) -> u16 {
+        match self {
+            ServiceRoutineKind::ThrottleBodyAdaptation => 0x0201,
+            ServiceRoutineKind::ServiceIntervalReset => 0x0202,
+            ServiceRoutineKind::BatteryRegistration => 0x0203,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            ServiceRoutineKind::ThrottleBodyAdaptation => "Throttle Body Adaptation",
+            ServiceRoutineKind::ServiceIntervalReset => "Service Interval Reset",
+            ServiceRoutineKind::BatteryRegistration => "BMS Battery Registration",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServiceRoutineOutcome {
+    pub routine_name: String,
+    pub routine_id: u16,
+    pub succeeded: bool,
+    pub message: String,
+    pub voltage_v: f64,
+    pub rpm: f64,
 }
 
 pub struct OpenObdCore {
@@ -545,6 +593,140 @@ impl OpenObdCore {
             Err("ECU did not acknowledge DTC clear (expected 44)".to_string())
         }
     }
+
+    fn send_uds(&mut self, req: &[u8]) -> Result<Vec<u8>, String> {
+        let cmd = format_frame_hex(req);
+        let raw = self
+            .transport
+            .as_mut()
+            .ok_or_else(|| "not connected".to_string())?
+            .send_command(&cmd)
+            .map_err(|e| e.to_string())?;
+        let lines = self
+            .driver
+            .parse_response(&raw)
+            .map_err(|e| e.to_string())?;
+        extract_iso_tp_payload(&lines).map_err(|e| e.to_string())
+    }
+
+    fn read_uds_did_ascii(&mut self, did: u16) -> Option<String> {
+        let resp = self.send_uds(&encode_read_did(did)).ok()?;
+        let bytes = decode_read_did_response(did, &resp).ok()?;
+        let text = String::from_utf8_lossy(&bytes)
+            .trim_matches(char::from(0))
+            .trim()
+            .to_string();
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
+    pub fn read_ecu_identity(&mut self) -> Result<EcuIdentity, String> {
+        if self.transport.is_none() {
+            return Err("not connected".to_string());
+        }
+        let vin = self.read_uds_did_ascii(uds_did::VIN);
+        let hardware_number = self.read_uds_did_ascii(uds_did::ECU_HARDWARE_NUMBER);
+        let software_number = self.read_uds_did_ascii(uds_did::ECU_SOFTWARE_NUMBER);
+        let app_software_id = self.read_uds_did_ascii(uds_did::APP_SOFTWARE_ID);
+        let calibration_id = self.read_uds_did_ascii(uds_did::CALIBRATION_ID);
+        let boot_software_id = self.read_uds_did_ascii(uds_did::BOOT_SOFTWARE_ID);
+        let flash_counter = self
+            .send_uds(&encode_read_did(uds_did::FLASH_COUNTER))
+            .ok()
+            .and_then(|resp| decode_read_did_response(uds_did::FLASH_COUNTER, &resp).ok())
+            .and_then(|bytes| match bytes.as_slice() {
+                [b] => Some(*b as u32),
+                [b1, b2] => Some(u16::from_be_bytes([*b1, *b2]) as u32),
+                [b1, b2, b3, b4] => Some(u32::from_be_bytes([*b1, *b2, *b3, *b4])),
+                _ => None,
+            });
+
+        Ok(EcuIdentity {
+            vin,
+            hardware_number,
+            software_number,
+            app_software_id,
+            calibration_id,
+            boot_software_id,
+            flash_counter,
+        })
+    }
+
+    pub fn run_service_routine(
+        &mut self,
+        kind: ServiceRoutineKind,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+    ) -> Result<ServiceRoutineOutcome, String> {
+        if self.transport.is_none() {
+            return Err("not connected".to_string());
+        }
+        let routine_id = kind.routine_id();
+        let routine_name = kind.display_name().to_string();
+
+        if battery_voltage_v < 12.2 {
+            return Ok(ServiceRoutineOutcome {
+                routine_name,
+                routine_id,
+                succeeded: false,
+                message: format!(
+                    "Aborted: battery voltage too low ({battery_voltage_v:.1} V). Connect a maintainer (>= 12.2 V)."
+                ),
+                voltage_v: battery_voltage_v,
+                rpm: engine_rpm,
+            });
+        }
+        if engine_rpm > 10.0 {
+            return Ok(ServiceRoutineOutcome {
+                routine_name,
+                routine_id,
+                succeeded: false,
+                message: format!(
+                    "Aborted: engine must be OFF (KOEO). Current RPM: {engine_rpm:.0}."
+                ),
+                voltage_v: battery_voltage_v,
+                rpm: engine_rpm,
+            });
+        }
+
+        let ext_resp = self.send_uds(&encode_session_control(UdsSession::Extended))?;
+        decode_session_control_response(&ext_resp).map_err(|e| e.to_string())?;
+
+        let rt_result = self
+            .send_uds(&encode_routine_control(
+                RoutineControlType::Start,
+                routine_id,
+                &[],
+            ))
+            .and_then(|resp| {
+                decode_routine_control_response(routine_id, &resp).map_err(|e| e.to_string())
+            });
+
+        // Always best-effort return ECU to Default session.
+        let _ = self.send_uds(&encode_session_control(UdsSession::Default));
+
+        match rt_result {
+            Ok(_) => Ok(ServiceRoutineOutcome {
+                routine_name: routine_name.clone(),
+                routine_id,
+                succeeded: true,
+                message: format!("{routine_name} completed successfully (0x{routine_id:04X})."),
+                voltage_v: battery_voltage_v,
+                rpm: engine_rpm,
+            }),
+            Err(err) => Ok(ServiceRoutineOutcome {
+                routine_name: routine_name.clone(),
+                routine_id,
+                succeeded: false,
+                message: format!("{routine_name} rejected by ECU: {err}"),
+                voltage_v: battery_voltage_v,
+                rpm: engine_rpm,
+            }),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -927,6 +1109,46 @@ pub struct FfiTunerLogProfile {
     pub pid_list: Vec<u8>,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiEcuIdentity {
+    pub vin: Option<String>,
+    pub hardware_number: Option<String>,
+    pub software_number: Option<String>,
+    pub app_software_id: Option<String>,
+    pub calibration_id: Option<String>,
+    pub boot_software_id: Option<String>,
+    pub flash_counter: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiServiceRoutineKind {
+    ThrottleBodyAdaptation,
+    ServiceIntervalReset,
+    BatteryRegistration,
+}
+
+impl From<FfiServiceRoutineKind> for ServiceRoutineKind {
+    fn from(k: FfiServiceRoutineKind) -> Self {
+        match k {
+            FfiServiceRoutineKind::ThrottleBodyAdaptation => {
+                ServiceRoutineKind::ThrottleBodyAdaptation
+            }
+            FfiServiceRoutineKind::ServiceIntervalReset => ServiceRoutineKind::ServiceIntervalReset,
+            FfiServiceRoutineKind::BatteryRegistration => ServiceRoutineKind::BatteryRegistration,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiServiceRoutineOutcome {
+    pub routine_name: String,
+    pub routine_id: u16,
+    pub succeeded: bool,
+    pub message: String,
+    pub voltage_v: f64,
+    pub rpm: f64,
+}
+
 impl From<TunerLogProfile> for FfiTunerLogProfile {
     fn from(p: TunerLogProfile) -> Self {
         Self {
@@ -1284,6 +1506,46 @@ impl ObdEngineHandle {
         let core = self.inner.lock().ok()?;
         core.last_virtual_dyno_pull().map(FfiDynoPullSummary::from)
     }
+
+    pub fn read_ecu_identity(&self) -> Result<FfiEcuIdentity, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        let id = core.read_ecu_identity().map_err(FfiError::from)?;
+        Ok(FfiEcuIdentity {
+            vin: id.vin,
+            hardware_number: id.hardware_number,
+            software_number: id.software_number,
+            app_software_id: id.app_software_id,
+            calibration_id: id.calibration_id,
+            boot_software_id: id.boot_software_id,
+            flash_counter: id.flash_counter,
+        })
+    }
+
+    pub fn run_service_routine(
+        &self,
+        routine: FfiServiceRoutineKind,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+    ) -> Result<FfiServiceRoutineOutcome, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        let out = core
+            .run_service_routine(routine.into(), battery_voltage_v, engine_rpm)
+            .map_err(FfiError::from)?;
+        Ok(FfiServiceRoutineOutcome {
+            routine_name: out.routine_name,
+            routine_id: out.routine_id,
+            succeeded: out.succeeded,
+            message: out.message,
+            voltage_v: out.voltage_v,
+            rpm: out.rpm,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1575,5 +1837,46 @@ mod tests {
 
         let all_csv = handle.export_tuner_csv(Vec::new(), true);
         assert!(all_csv.lines().next().unwrap().contains("Boost (kPa)"));
+    }
+
+    #[test]
+    fn ffi_reads_ecu_identity_via_uds() {
+        let handle = ObdEngineHandle::new();
+        handle
+            .connect_simulator_scenario(FfiSimScenario::HealthyCruise)
+            .unwrap();
+        let id = handle.read_ecu_identity().unwrap();
+        assert_eq!(id.vin.as_deref(), Some("1HGCM82633A004352"));
+        assert_eq!(id.hardware_number.as_deref(), Some("HW-BOSCH-MED17-SIM"));
+        assert_eq!(id.software_number.as_deref(), Some("SW-01A2B3C4"));
+        assert_eq!(id.calibration_id.as_deref(), Some("CAL-STG0-STOCK01"));
+        assert_eq!(id.boot_software_id.as_deref(), Some("BOOT-OPENOBD-1.0"));
+        assert_eq!(id.flash_counter, Some(1));
+    }
+
+    #[test]
+    fn ffi_service_routine_enforces_voltage_and_rpm_guards_and_succeeds_when_safe() {
+        let handle = ObdEngineHandle::new();
+        handle
+            .connect_simulator_scenario(FfiSimScenario::HealthyCruise)
+            .unwrap();
+
+        let low_v = handle
+            .run_service_routine(FfiServiceRoutineKind::ThrottleBodyAdaptation, 11.8, 0.0)
+            .unwrap();
+        assert!(!low_v.succeeded);
+        assert!(low_v.message.contains("voltage"));
+
+        let running = handle
+            .run_service_routine(FfiServiceRoutineKind::ServiceIntervalReset, 12.6, 850.0)
+            .unwrap();
+        assert!(!running.succeeded);
+        assert!(running.message.contains("OFF"));
+
+        let ok = handle
+            .run_service_routine(FfiServiceRoutineKind::BatteryRegistration, 12.6, 0.0)
+            .unwrap();
+        assert!(ok.succeeded);
+        assert_eq!(ok.routine_id, 0x0203);
     }
 }

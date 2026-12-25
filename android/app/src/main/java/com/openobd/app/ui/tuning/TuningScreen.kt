@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DynoPointUi
+import com.openobd.app.model.ServiceRoutineUi
 import com.openobd.app.model.VehicleDynamicsUi
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,9 +77,13 @@ fun TuningScreen(
     val accelRuns by bridge.accelRuns.collectAsState()
     val lastDyno by bridge.lastDynoPull.collectAsState()
     val dynamics by bridge.vehicleDynamics.collectAsState()
+    val ecuIdentity by bridge.ecuIdentity.collectAsState()
+    val lastRoutineOutcome by bridge.lastRoutineOutcome.collectAsState()
+    val isSimulator = status == ConnectionStatus.CONNECTED_SIMULATOR
 
     var exportStatus by remember { mutableStateOf<String?>(null) }
     var showDynamicsEditor by remember { mutableStateOf(false) }
+    var pendingRoutine by remember { mutableStateOf<ServiceRoutineUi?>(null) }
 
     var weightText by remember(dynamics) { mutableStateOf(formatNum(dynamics.curbWeightKg, 0)) }
     var cdText by remember(dynamics) { mutableStateOf(formatNum(dynamics.dragCoefficient, 2)) }
@@ -414,8 +420,168 @@ fun TuningScreen(
                 }
             }
 
+            // 4. ECU Identification (UDS 0x22) Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "ECU Identification (UDS 0x22)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            TextButton(
+                                onClick = { bridge.refreshEcuIdentity() },
+                                enabled = connected,
+                            ) {
+                                Text("Refresh")
+                            }
+                        }
+
+                        val id = ecuIdentity
+                        if (id == null) {
+                            Text(
+                                text = if (connected) {
+                                    "Tap Refresh to read UDS identification DIDs."
+                                } else {
+                                    "Connect to a vehicle or Stage 1 Demo ECU to read HW/SW and Calibration IDs."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            IdentityRow("HW Part No.", id.hardwareNumber)
+                            IdentityRow("SW Part No.", id.softwareNumber)
+                            IdentityRow("App SW ID", id.appSoftwareId)
+                            IdentityRow("Calibration ID", id.calibrationId)
+                            IdentityRow("Bootloader ID", id.bootSoftwareId)
+                            IdentityRow("Flash Counter", id.flashCounter?.toString())
+                        }
+                    }
+                }
+            }
+
+            // 5. Guarded Service & Adaptation Routines Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Service & Adaptation Routines",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Guarded checks require Key ON, Engine OFF (RPM ≤ 10) and battery ≥ 12.2 V.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        lastRoutineOutcome?.let { out ->
+                            Text(
+                                text = out.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (out.succeeded) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                            )
+                        }
+
+                        bridge.serviceRoutines.forEach { routine ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "${routine.title} (${routine.routineIdHex})",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = routine.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { pendingRoutine = routine },
+                                    enabled = connected,
+                                ) {
+                                    Text("Run")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item { Spacer(Modifier.height(16.dp)) }
         }
+    }
+
+    pendingRoutine?.let { routine ->
+        AlertDialog(
+            onDismissRequest = { pendingRoutine = null },
+            title = { Text("Run ${routine.title}?") },
+            text = {
+                Text(
+                    "Confirm Key ON, Engine OFF (0 RPM) and battery voltage is at least 12.2 V before starting routine ${routine.routineIdHex}.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        bridge.runServiceRoutine(routine.id, simulateKoeo = isSimulator)
+                        pendingRoutine = null
+                    },
+                ) {
+                    Text(if (isSimulator) "Run (Demo KOEO)" else "Confirm & Run")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRoutine = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun IdentityRow(label: String, value: String?) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value ?: "—",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 

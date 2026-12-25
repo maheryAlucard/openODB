@@ -210,3 +210,27 @@ data class TunerLiveStripUi(
     val stftPct: Double? = null,
     val ltftPct: Double? = null,
 )
+
+data class EcuIdentityUi(
+    val vin: String? = null,
+    val hardwareNumber: String? = null,
+    val softwareNumber: String? = null,
+    val appSoftwareId: String? = null,
+    val calibrationId: String? = null,
+    val bootSoftwareId: String? = null,
+    val flashCounter: Int? = null,
+)
+
+data class ServiceRoutineUi(
+    val id: String,
+    val title: String,
+    val description: String,
+    val routineIdHex: String,
+)
+
+data class ServiceRoutineOutcomeUi(
+    val routineName: String,
+    val routineIdHex: String,
+    val succeeded: Boolean,
+    val message: String,
+)

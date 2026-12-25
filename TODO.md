@@ -111,7 +111,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] **Step 9.2 — UDS (ISO 14229) Core Protocol & Simulator (`obd-protocol` + `obd-sim`)**:
   - Implement UDS request/response codecs and Negative Response Code (`0x7F` NRC) decoder for `0x10` DiagnosticSessionControl, `0x11` ECUReset, `0x19` ReadDTCInformation, `0x22` ReadDataByIdentifier, `0x27` SecurityAccess, `0x2E` WriteDataByIdentifier, `0x31` RoutineControl, and `0x3E` TesterPresent
   - Add mock UDS ECU responder in `core/obd-sim` for end-to-end automated testing
-- [ ] **Step 9.3 — Extended ECU Identification & Safe Service/Adaptation Flows (Android + FFI)**:
+- [x] **Step 9.3 — Extended ECU Identification & Safe Service/Adaptation Flows (Android + FFI)**:
   - Read extended ECU identity via UDS `0x22` (HW/SW part numbers, Calibration ID, Bootloader ID, Flash Counter) and display in an ECU Info card
   - Add guarded service & adaptation routines (battery >= 12.2 V + ignition-on/engine-off checks): throttle body adaptation, service interval reset, BMS battery registration, and safe DID coding toggles
 

@@ -17,6 +17,7 @@ import com.openobd.app.model.DtcHistoryItemUi
 import com.openobd.app.model.DtcUi
 import com.openobd.app.model.DynoPointUi
 import com.openobd.app.model.DynoPullUi
+import com.openobd.app.model.EcuIdentityUi
 import com.openobd.app.model.FreezeFrameUi
 import com.openobd.app.model.GpsFixUi
 import com.openobd.app.model.GuidedCheckUi
@@ -28,6 +29,8 @@ import com.openobd.app.model.RecordedRow
 import com.openobd.app.model.RecordingStateUi
 import com.openobd.app.model.SavedSessionUi
 import com.openobd.app.model.SearchCategory
+import com.openobd.app.model.ServiceRoutineOutcomeUi
+import com.openobd.app.model.ServiceRoutineUi
 import com.openobd.app.model.SimScenarioUi
 import com.openobd.app.model.SmartFinderResult
 import com.openobd.app.model.TunerLiveStripUi
@@ -56,12 +59,15 @@ import uniffi.obd_ffi.FfiDtcReport
 import uniffi.obd_ffi.FfiDtcSeverity
 import uniffi.obd_ffi.FfiDtcStatus
 import uniffi.obd_ffi.FfiDynoPullSummary
+import uniffi.obd_ffi.FfiEcuIdentity
 import uniffi.obd_ffi.FfiException
 import uniffi.obd_ffi.FfiFreezeFrame
 import uniffi.obd_ffi.FfiMode06Test
 import uniffi.obd_ffi.FfiPollPriority
 import uniffi.obd_ffi.FfiReadinessStatus
 import uniffi.obd_ffi.FfiSearchKind
+import uniffi.obd_ffi.FfiServiceRoutineKind
+import uniffi.obd_ffi.FfiServiceRoutineOutcome
 import uniffi.obd_ffi.FfiSimScenario
 import uniffi.obd_ffi.FfiTransport
 import uniffi.obd_ffi.FfiTunerProfileId
@@ -171,6 +177,33 @@ class ObdCoreBridge(private val appContext: Context? = null) {
 
     private val _tunerLiveStrip = MutableStateFlow(TunerLiveStripUi())
     val tunerLiveStrip: StateFlow<TunerLiveStripUi> = _tunerLiveStrip.asStateFlow()
+
+    private val _ecuIdentity = MutableStateFlow<EcuIdentityUi?>(null)
+    val ecuIdentity: StateFlow<EcuIdentityUi?> = _ecuIdentity.asStateFlow()
+
+    private val _lastRoutineOutcome = MutableStateFlow<ServiceRoutineOutcomeUi?>(null)
+    val lastRoutineOutcome: StateFlow<ServiceRoutineOutcomeUi?> = _lastRoutineOutcome.asStateFlow()
+
+    val serviceRoutines: List<ServiceRoutineUi> = listOf(
+        ServiceRoutineUi(
+            id = FfiServiceRoutineKind.THROTTLE_BODY_ADAPTATION.name,
+            title = "Throttle Body Adaptation",
+            description = "Re-learns closed/open throttle end-stops after cleaning or battery swap.",
+            routineIdHex = "0x0201",
+        ),
+        ServiceRoutineUi(
+            id = FfiServiceRoutineKind.SERVICE_INTERVAL_RESET.name,
+            title = "Service Interval Reset",
+            description = "Resets oil/inspection maintenance counters via UDS RoutineControl.",
+            routineIdHex = "0x0202",
+        ),
+        ServiceRoutineUi(
+            id = FfiServiceRoutineKind.BATTERY_REGISTRATION.name,
+            title = "BMS Battery Registration",
+            description = "Registers a newly installed 12V battery with the charging management system.",
+            routineIdHex = "0x0203",
+        ),
+    )
 
     val tunerProfiles: List<TunerProfileUi> = engine.tunerProfiles().map { p ->
         TunerProfileUi(
@@ -383,6 +416,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         }
         _freezeFrame.value = runCatching { engine.readFreezeFrame()?.toUi() }.getOrNull()
         _mode06Tests.value = runCatching { engine.readMode06Tests().map { it.toUi() } }.getOrDefault(emptyList())
+        _ecuIdentity.value = runCatching { engine.readEcuIdentity().toUi() }.getOrNull()
         _connectionStatus.value = targetStatus
         startPollingLoop()
     }
@@ -739,6 +773,8 @@ class ObdCoreBridge(private val appContext: Context? = null) {
             _readiness.value = null
             _freezeFrame.value = null
             _mode06Tests.value = emptyList()
+            _ecuIdentity.value = null
+            _lastRoutineOutcome.value = null
             _supportedPidCount.value = 0
             _activeTransportName.value = "Not connected"
             _connectionStatus.value = ConnectionStatus.DISCONNECTED
@@ -901,6 +937,23 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         passed = passed,
     )
 
+    private fun FfiEcuIdentity.toUi(): EcuIdentityUi = EcuIdentityUi(
+        vin = vin,
+        hardwareNumber = hardwareNumber,
+        softwareNumber = softwareNumber,
+        appSoftwareId = appSoftwareId,
+        calibrationId = calibrationId,
+        bootSoftwareId = bootSoftwareId,
+        flashCounter = flashCounter?.toInt(),
+    )
+
+    private fun FfiServiceRoutineOutcome.toUi(): ServiceRoutineOutcomeUi = ServiceRoutineOutcomeUi(
+        routineName = routineName,
+        routineIdHex = String.format(java.util.Locale.US, "0x%04X", routineId.toInt() and 0xFFFF),
+        succeeded = succeeded,
+        message = message,
+    )
+
     private fun FfiDtcReport.toUi(): DtcUi = DtcUi(
         code = code,
         group = when (status) {
@@ -965,6 +1018,39 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     fun startStage1Demo() {
         _activeScenario.value = SimScenarioUi.STAGE1_BOOST
         connectScenario(SimScenarioUi.STAGE1_BOOST)
+    }
+
+    fun refreshEcuIdentity() {
+        scope.launch {
+            _ecuIdentity.value = runCatching { engine.readEcuIdentity().toUi() }.getOrNull()
+        }
+    }
+
+    fun runServiceRoutine(routineId: String, simulateKoeo: Boolean = false) {
+        val kind = FfiServiceRoutineKind.entries.find { it.name == routineId } ?: return
+        scope.launch {
+            val isSim = _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR
+            val liveVoltage = synchronized(latestPidValues) { latestPidValues[0x42] }
+                ?: _sensors.value.find { it.pid == 0x42 }?.value
+                ?: 0.0
+            val liveRpm = synchronized(latestPidValues) { latestPidValues[0x0C] }
+                ?: _sensors.value.find { it.pid == 0x0C }?.value
+                ?: 0.0
+            val voltage = if (isSim && simulateKoeo) 12.6 else liveVoltage
+            val rpm = if (isSim && simulateKoeo) 0.0 else liveRpm
+
+            val outcome = runCatching {
+                engine.runServiceRoutine(kind, voltage, rpm).toUi()
+            }.getOrElse { err ->
+                ServiceRoutineOutcomeUi(
+                    routineName = routineId,
+                    routineIdHex = "0x----",
+                    succeeded = false,
+                    message = err.message ?: "Unable to run service routine",
+                )
+            }
+            _lastRoutineOutcome.value = outcome
+        }
     }
 
     fun resetAlertThreshold(pid: Int) {
