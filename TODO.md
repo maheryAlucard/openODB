@@ -141,7 +141,7 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
   - Auto-adjust Fast/Medium/Slow tier intervals and multi-PID batch size from rolling per-adapter response-time stats; add throughput benchmarks per transport
 
 ## Phase 12: Android Head-Unit (Autoradio) & Customizable Car Dashboard
-- [ ] **Step 12.1 — Device Form-Factor Detection & Display Preferences (`android`)**:
+- [x] **Step 12.1 — Device Form-Factor Detection & Display Preferences (`android`)**:
   - Add `DeviceFormFactor` detector (`Phone`, `TabletOrHeadUnit`, `CarMode`) combining `UiModeManager.UI_MODE_TYPE_CAR`, `smallestScreenWidthDp >= 600`, and landscape head-unit geometry (`screenWidthDp >= 720 && screenHeightDp >= 400`)
   - Add persistent `CarDashboardPreferences` (`DisplayMode`: `AUTO` / `PHONE` / `CAR_DASHBOARD`, `ThemeOverride`: `AUTO` / `DARK` / `LIGHT`, `keepScreenOnInCarMode`, `autoReconnectOnLaunch`)
   - Wire display mode, theme override, and screen-awake behavior into `MainActivity`, `OpenObdTheme`, and `AppNavHost` with a quick mode toggle so portrait phones keep the standard Home flow while autoradios and mounted phones can use Car Dashboard mode

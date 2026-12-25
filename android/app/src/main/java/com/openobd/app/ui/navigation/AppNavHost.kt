@@ -1,5 +1,9 @@
 package com.openobd.app.ui.navigation
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +21,8 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,7 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import com.openobd.app.core.CarDashboardPreferences
 import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.core.rememberDetectedFormFactor
+import com.openobd.app.core.shouldUseCarDashboard
 import com.openobd.app.ui.diagnose.DiagnoseScreen
 import com.openobd.app.ui.diagnostics.ConnectionDiagnosticsScreen
 import com.openobd.app.ui.finder.SmartFinderScreen
@@ -43,14 +53,33 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun AppNavHost(bridge: ObdCoreBridge) {
+fun AppNavHost(bridge: ObdCoreBridge, dashboardPrefs: CarDashboardPreferences) {
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSmartFinder by remember { mutableStateOf(false) }
     var showConnDiag by remember { mutableStateOf(false) }
     var showTuning by remember { mutableStateOf(false) }
     var showEcuFlash by remember { mutableStateOf(false) }
     var activeGuidedCheckId by remember { mutableStateOf<String?>(null) }
-    val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+    val context = LocalContext.current
+    val carPrefs by dashboardPrefs.prefs.collectAsState()
+    val detectedFormFactor = rememberDetectedFormFactor()
+    val isCarDashboardActive = shouldUseCarDashboard(carPrefs.displayMode, detectedFormFactor)
+    val useNavigationRail = isCarDashboardActive || LocalConfiguration.current.screenWidthDp >= 600
+
+    DisposableEffect(context, isCarDashboardActive, carPrefs.keepScreenOnInCarMode) {
+        val window = context.findActivity()?.window
+        val shouldKeepOn = isCarDashboardActive && carPrefs.keepScreenOnInCarMode
+        if (shouldKeepOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (shouldKeepOn) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
 
     if (showConnDiag) {
         ConnectionDiagnosticsScreen(bridge = bridge, onClose = { showConnDiag = false })
@@ -116,6 +145,9 @@ fun AppNavHost(bridge: ObdCoreBridge) {
             AppTab.HOME -> HomeScreen(
                 bridge = bridge,
                 modifier = mod,
+                isCarDashboardActive = isCarDashboardActive,
+                detectedFormFactor = detectedFormFactor,
+                onToggleCarMode = { dashboardPrefs.toggleQuickCarMode(isCarDashboardActive) },
                 onOpenFinder = { showSmartFinder = true },
                 onOpenConnectionDiagnostics = { showConnDiag = true },
                 onOpenTuning = { showTuning = true },
@@ -137,11 +169,13 @@ fun AppNavHost(bridge: ObdCoreBridge) {
             AppTab.SESSIONS -> SessionsScreen(
                 bridge = bridge,
                 modifier = mod,
+                dashboardPrefs = dashboardPrefs,
+                detectedFormFactor = detectedFormFactor,
             )
         }
     }
 
-    if (isWideScreen) {
+    if (useNavigationRail) {
         Row(modifier = Modifier.fillMaxSize()) {
             NavigationRail {
                 AppTab.entries.forEach { tab ->
@@ -175,4 +209,10 @@ fun AppNavHost(bridge: ObdCoreBridge) {
             renderActiveTab(Modifier.padding(innerPadding))
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

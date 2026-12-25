@@ -20,6 +20,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -41,7 +42,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.openobd.app.core.CarDashboardPreferences
+import com.openobd.app.core.DeviceFormFactor
+import com.openobd.app.core.DisplayMode
 import com.openobd.app.core.ObdCoreBridge
+import com.openobd.app.core.ThemeOverride
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.ui.components.ActionResultBanner
 import kotlinx.coroutines.launch
@@ -53,6 +58,8 @@ import java.util.Locale
 fun SessionsScreen(
     bridge: ObdCoreBridge,
     modifier: Modifier = Modifier,
+    dashboardPrefs: CarDashboardPreferences? = null,
+    detectedFormFactor: DeviceFormFactor = DeviceFormFactor.PHONE,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -227,6 +234,88 @@ fun SessionsScreen(
                     isError = bannerIsError,
                     onDismiss = { bannerMessage = null },
                 )
+            }
+        }
+
+        if (dashboardPrefs != null) {
+            item(key = "display_head_unit_mode") {
+                val carPrefs by dashboardPrefs.prefs.collectAsState()
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Display & Head-Unit Mode",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Detected: ${detectedFormFactor.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "Layout mode",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DisplayMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = carPrefs.displayMode == mode,
+                                    onClick = { dashboardPrefs.setDisplayMode(mode) },
+                                    label = { Text(mode.label) },
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Theme",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ThemeOverride.entries.forEach { theme ->
+                                FilterChip(
+                                    selected = carPrefs.themeOverride == theme,
+                                    onClick = { dashboardPrefs.setThemeOverride(theme) },
+                                    label = { Text(theme.label) },
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Keep screen awake in Car Mode",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Switch(
+                                checked = carPrefs.keepScreenOnInCarMode,
+                                onCheckedChange = { dashboardPrefs.setKeepScreenOnInCarMode(it) },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Auto-reconnect last adapter on launch",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Switch(
+                                checked = carPrefs.autoReconnectOnLaunch,
+                                onCheckedChange = { dashboardPrefs.setAutoReconnectOnLaunch(it) },
+                            )
+                        }
+                    }
+                }
             }
         }
 

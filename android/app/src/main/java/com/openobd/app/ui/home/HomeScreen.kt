@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.openobd.app.core.DeviceFormFactor
 import com.openobd.app.core.ObdCoreBridge
 import com.openobd.app.model.ConnectionStatus
 import com.openobd.app.model.DtcGroup
@@ -59,6 +60,9 @@ import java.util.Locale
 fun HomeScreen(
     bridge: ObdCoreBridge,
     modifier: Modifier = Modifier,
+    isCarDashboardActive: Boolean = false,
+    detectedFormFactor: DeviceFormFactor = DeviceFormFactor.PHONE,
+    onToggleCarMode: () -> Unit = {},
     onOpenFinder: () -> Unit,
     onOpenLive: () -> Unit,
     onOpenDiagnose: () -> Unit,
@@ -293,11 +297,30 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Text(
-                text = "OpenOBD",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "OpenOBD",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (isCarDashboardActive) {
+                        Text(
+                            text = "Car Mode · ${detectedFormFactor.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                AssistChip(
+                    onClick = onToggleCarMode,
+                    label = { Text(if (isCarDashboardActive) "Car UI" else "Phone UI") },
+                )
+            }
         }
 
         // Persistent Smart Finder trigger
