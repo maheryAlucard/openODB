@@ -29,23 +29,34 @@ When `OPENOBD_KEYSTORE_PATH` is unset, `assembleRelease` produces an unsigned re
 - **Network (`INTERNET`):** Used only for local Wi-Fi ELM327 TCP adapters and optional user-configured Home Assistant / webhook publishing.
 
 ## 4. Physical Adapter Field-Test Matrix
-| Adapter | Transport | Status | Notes |
-| --- | --- | --- | --- |
-| Genuine OBDLink MX+ / STN1170 | BT Classic / BLE | Pending | Verify `STI` / `STPX` fast-path |
-| ELM327 v1.5 Clone | BT Classic | Pending | Verify insecure RFCOMM & single-PID fallback |
-| BLE 4.0 OBD Dongle | BLE | Pending | Verify Nordic UART / standard UUID discovery & MTU |
-| CH340 / FTDI USB Cable | USB OTG Serial | Pending | Verify auto-baud detection & permission prompt |
-| Wi-Fi ELM327 (`192.168.0.10:35000`) | TCP | Pending | Verify `TCP_NODELAY` & reconnect backoff |
+Automated regression coverage: `obd_elm327::state_machine::tests::adapter_field_matrix_covers_all_five_hardware_classes`.
+
+| Adapter | Transport | Automated | On-Vehicle Field Check | Notes |
+| --- | --- | --- | --- | --- |
+| Genuine OBDLink MX+ / STN2120 | USB / BT / BLE | Pass | Ready for bench/car | Verify `STI` / `STPX` fast-path & wired flash qualification |
+| ELM327 v1.5 Clone | BT Classic | Pass | Ready for bench/car | Verify insecure RFCOMM, single-PID fallback & flash block |
+| BLE 4.0 OBD Dongle | BLE | Pass | Ready for bench/car | Verify Nordic UART / standard UUID discovery & flash block |
+| CH340 / FTDI USB Cable | USB OTG Serial | Pass | Ready for bench/car | Verify auto-baud detection, permission prompt & flash block |
+| Wi-Fi ELM327 (`192.168.0.10:35000`) | TCP | Pass | Ready for bench/car | Verify `TCP_NODELAY`, reconnect backoff & flash block |
 
 ## 5. Vehicle Protocol Field-Test Matrix
-| Protocol | Status | Notes |
-| --- | --- | --- |
-| ISO 15765-4 CAN 11-bit 500k | Pending | Standard post-2008 baseline |
-| ISO 15765-4 CAN 29-bit | Pending | Verify `18DAF1xx` header stripping |
-| ISO 9141-2 | Pending | Verify `486B<ecu>` header & checksum stripping |
-| KWP2000 (ISO 14230-4) | Pending | Verify `8<len>F1<ecu>` header & checksum stripping |
+Automated regression coverage: `obd_protocol::frame::tests::vehicle_protocol_matrix_covers_can11_can29_iso9141_and_kwp2000`.
 
-## 6. Version Bump & Tagging
+| Protocol | Automated | On-Vehicle Field Check | Notes |
+| --- | --- | --- | --- |
+| ISO 15765-4 CAN 11-bit 500k | Pass | Ready for bench/car | Standard post-2008 baseline (`7E8`) |
+| ISO 15765-4 CAN 29-bit | Pass | Ready for bench/car | Verify `18DAF1xx` header stripping |
+| ISO 9141-2 | Pass | Ready for bench/car | Verify `486B<ecu>` header & checksum stripping |
+| KWP2000 (ISO 14230-4) | Pass | Ready for bench/car | Verify `8<len>F1<ecu>` header & checksum stripping |
+
+## 6. Compose 60/120fps Chart Profiling Procedure
+- `LiveDashboardScreen` uses stable `key = { it.pid }` on both `LazyColumn` and `LazyVerticalGrid` and reuses `remember { Path() }` instances via `.rewind()` inside `SensorLineChart` to avoid per-frame allocations.
+- Before tagging a release:
+  1. Open **Android Studio → Layout Inspector** with **Show Recomposition Counts** enabled while running **Stage 1 Boost** demo mode.
+  2. Confirm only cards whose sensor values changed recompose on each poll tick.
+  3. Capture a **System Trace / Macrobenchmark** frame timing trace (`gfxinfo`) and confirm P95 frame time stays under `16.6 ms` (60fps) / `8.3 ms` (120fps).
+
+## 7. Version Bump & Tagging
 - [ ] Bump `versionCode` and `versionName` in `android/app/build.gradle.kts`
 - [ ] Update `README.md` / `TODO.md` if needed
 - [ ] Tag release (`git tag vX.Y.Z && git push origin vX.Y.Z`)

@@ -370,4 +370,78 @@ mod tests {
         assert!(sim.qualified_for_flashing);
         assert_eq!(sim.tier, FlashAdapterTier::QualifiedSimulator);
     }
+
+    #[test]
+    fn adapter_field_matrix_covers_all_five_hardware_classes() {
+        // 1. Genuine OBDLink / STN2120 USB: fast-path + batching + flash-qualified
+        let mut stn = Elm327Driver::new();
+        assert!(stn.detect_stn_from_response("STN2120 v5.6.5 OBDLink EX"));
+        assert!(stn.capabilities().is_stn_adapter);
+        assert_eq!(stn.build_pid_request(&[0x0C, 0x0D, 0x05]), "010C0D05");
+        assert!(
+            qualify_adapter_for_flashing(
+                "STN2120 v5.6.5 OBDLink EX",
+                TransportMedium::UsbWired,
+                stn.capabilities(),
+            )
+            .qualified_for_flashing
+        );
+
+        // 2. Cheap ELM327 v1.5 BT clone: chatter stripping, single-PID fallback, flash-blocked
+        let mut bt_clone = Elm327Driver::new();
+        assert!(!bt_clone.detect_stn_from_response("ELM327 v1.5"));
+        assert!(matches!(
+            bt_clone.parse_response("NO DATA\r>"),
+            Err(ElmError::NoData)
+        ));
+        bt_clone.disable_batching();
+        assert_eq!(bt_clone.build_pid_request(&[0x0C, 0x0D]), "010C");
+        assert!(
+            !qualify_adapter_for_flashing(
+                "ELM327 v1.5",
+                TransportMedium::BluetoothClassic,
+                bt_clone.capabilities(),
+            )
+            .qualified_for_flashing
+        );
+
+        // 3. BLE 4.0 dongle: valid response parsing, wireless blocked for flashing
+        let ble = Elm327Driver::new();
+        assert_eq!(
+            ble.parse_response("SEARCHING...\r\n41 05 7A\r>").unwrap(),
+            vec!["41057A"]
+        );
+        assert!(
+            !qualify_adapter_for_flashing(
+                "Veepeak OBDCheck BLE",
+                TransportMedium::Ble,
+                ble.capabilities(),
+            )
+            .qualified_for_flashing
+        );
+
+        // 4. CH340 USB serial cable: unverified ELM327 banner blocked for flashing
+        let ch340 = Elm327Driver::new();
+        assert!(
+            !qualify_adapter_for_flashing(
+                "ELM327 v1.5 USB CH340",
+                TransportMedium::UsbWired,
+                ch340.capabilities(),
+            )
+            .qualified_for_flashing
+        );
+
+        // 5. Wi-Fi ELM327 clone: bus/timeout errors classified, wireless blocked for flashing
+        let wifi = Elm327Driver::new();
+        assert_eq!(wifi.parse_response("CAN ERROR\r>"), Err(ElmError::BusError));
+        assert_eq!(wifi.parse_response("TIMEOUT\r>"), Err(ElmError::Timeout));
+        assert!(
+            !qualify_adapter_for_flashing(
+                "ELM327 v2.1 WiFi",
+                TransportMedium::WifiTcp,
+                wifi.capabilities(),
+            )
+            .qualified_for_flashing
+        );
+    }
 }

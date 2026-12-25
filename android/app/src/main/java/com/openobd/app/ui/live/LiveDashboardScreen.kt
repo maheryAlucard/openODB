@@ -461,6 +461,8 @@ private fun SensorLineChart(
     val minVal = samples.minOrNull() ?: 0f
     val maxVal = samples.maxOrNull() ?: 1f
     val range = (maxVal - minVal).takeIf { it > 0.001f } ?: 1f
+    val linePath = remember { Path() }
+    val fillPath = remember { Path() }
 
     Column(modifier = modifier) {
         Canvas(
@@ -478,8 +480,8 @@ private fun SensorLineChart(
             drawLine(gridColor, Offset(0f, h - padY), Offset(w, h - padY), strokeWidth = 1f)
 
             val stepX = w / (samples.size - 1).coerceAtLeast(1)
-            val linePath = Path()
-            val fillPath = Path()
+            linePath.rewind()
+            fillPath.rewind()
 
             samples.forEachIndexed { idx, value ->
                 val x = idx * stepX

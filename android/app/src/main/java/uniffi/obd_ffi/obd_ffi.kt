@@ -805,6 +805,8 @@ internal open class UniffiVTableCallbackInterfaceFfiTransport(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -885,6 +887,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_search(`ptr`: Pointer,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_obd_ffi_fn_method_obdenginehandle_set_locale(`ptr`: Pointer,`locale`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_obd_ffi_fn_method_obdenginehandle_state(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_obd_ffi_fn_method_obdenginehandle_subscribe_pid(`ptr`: Pointer,`pid`: Byte,`priority`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1067,6 +1071,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_search(
     ): Short
+    fun uniffi_obd_ffi_checksum_method_obdenginehandle_set_locale(
+    ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_state(
     ): Short
     fun uniffi_obd_ffi_checksum_method_obdenginehandle_subscribe_pid(
@@ -1181,6 +1187,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_search() != 26089.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_set_locale() != 59518.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_obd_ffi_checksum_method_obdenginehandle_state() != 27460.toShort()) {
@@ -1692,6 +1701,8 @@ public interface ObdEngineHandleInterface {
     
     fun `search`(`query`: kotlin.String, `limit`: kotlin.UInt): List<FfiSearchHit>
     
+    fun `setLocale`(`locale`: FfiLocale)
+    
     fun `state`(): FfiElmState
     
     fun `subscribePid`(`pid`: kotlin.UByte, `priority`: FfiPollPriority)
@@ -2133,6 +2144,17 @@ open class ObdEngineHandle: Disposable, AutoCloseable, ObdEngineHandleInterface 
     }
     )
     }
+    
+
+    override fun `setLocale`(`locale`: FfiLocale)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_obd_ffi_fn_method_obdenginehandle_set_locale(
+        it, FfiConverterTypeFfiLocale.lower(`locale`),_status)
+}
+    }
+    
     
 
     override fun `state`(): FfiElmState {
@@ -3420,6 +3442,38 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
     }
 
 }
+
+
+
+
+enum class FfiLocale {
+    
+    EN,
+    FR,
+    ES,
+    DE;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiLocale: FfiConverterRustBuffer<FfiLocale> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiLocale.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiLocale) = 4UL
+
+    override fun write(value: FfiLocale, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 

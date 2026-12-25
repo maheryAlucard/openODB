@@ -262,4 +262,39 @@ mod tests {
         let can29 = normalize_response_lines("18DAF110 41 05 82\r>");
         assert_eq!(can29, vec!["410582"]);
     }
+
+    #[test]
+    fn vehicle_protocol_matrix_covers_can11_can29_iso9141_and_kwp2000() {
+        // CAN 11-bit 500k (standard post-2008): header 7E8
+        let can11 = normalize_response_lines("SEARCHING...\r\n7E8 41 0C 1A F8\r\n>");
+        assert_eq!(can11, vec!["410C1AF8"]);
+        assert_eq!(
+            extract_iso_tp_payload(&can11).unwrap(),
+            vec![0x41, 0x0C, 0x1A, 0xF8]
+        );
+
+        // CAN 29-bit 500k: header 18DAF110
+        let can29 = normalize_response_lines("18DAF110 41 0D 50\r>");
+        assert_eq!(can29, vec!["410D50"]);
+        assert_eq!(
+            extract_iso_tp_payload(&can29).unwrap(),
+            vec![0x41, 0x0D, 0x50]
+        );
+
+        // ISO 9141-2: header 48 6B 10 + trailing checksum byte
+        let iso9141 = normalize_response_lines("BUS INIT: ...OK\r\n48 6B 10 41 05 82 55\r>");
+        assert_eq!(iso9141, vec!["410582"]);
+        assert_eq!(
+            extract_iso_tp_payload(&iso9141).unwrap(),
+            vec![0x41, 0x05, 0x82]
+        );
+
+        // KWP2000 (ISO 14230-4): header 84 F1 10 + trailing checksum byte
+        let kwp2000 = normalize_response_lines("84 F1 10 41 0B 64 C1\r>");
+        assert_eq!(kwp2000, vec!["410B64"]);
+        assert_eq!(
+            extract_iso_tp_payload(&kwp2000).unwrap(),
+            vec![0x41, 0x0B, 0x64]
+        );
+    }
 }
