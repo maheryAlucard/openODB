@@ -18,12 +18,17 @@ import com.openobd.app.model.DtcUi
 import com.openobd.app.model.DynoPointUi
 import com.openobd.app.model.DynoPullUi
 import com.openobd.app.model.EcuIdentityUi
+import com.openobd.app.model.FlashAuditUi
+import com.openobd.app.model.FlashOutcomeUi
+import com.openobd.app.model.FlashPreflightUi
 import com.openobd.app.model.FreezeFrameUi
 import com.openobd.app.model.GpsFixUi
 import com.openobd.app.model.GuidedCheckUi
+import com.openobd.app.model.ImageValidationUi
 import com.openobd.app.model.LiveSensorUi
 import com.openobd.app.model.Mode06TestUi
 import com.openobd.app.model.PairedDeviceUi
+import com.openobd.app.model.PreflightCheckUi
 import com.openobd.app.model.ReadinessUi
 import com.openobd.app.model.RecordedRow
 import com.openobd.app.model.RecordingStateUi
@@ -33,6 +38,7 @@ import com.openobd.app.model.ServiceRoutineOutcomeUi
 import com.openobd.app.model.ServiceRoutineUi
 import com.openobd.app.model.SimScenarioUi
 import com.openobd.app.model.SmartFinderResult
+import com.openobd.app.model.StockBackupUi
 import com.openobd.app.model.TunerLiveStripUi
 import com.openobd.app.model.TunerProfileUi
 import com.openobd.app.model.VehicleDynamicsUi
@@ -51,6 +57,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.obd_ffi.FfiAccelMetric
@@ -61,6 +68,9 @@ import uniffi.obd_ffi.FfiDtcStatus
 import uniffi.obd_ffi.FfiDynoPullSummary
 import uniffi.obd_ffi.FfiEcuIdentity
 import uniffi.obd_ffi.FfiException
+import uniffi.obd_ffi.FfiFlashAuditEntry
+import uniffi.obd_ffi.FfiFlashOutcome
+import uniffi.obd_ffi.FfiFlashPreflightReport
 import uniffi.obd_ffi.FfiFreezeFrame
 import uniffi.obd_ffi.FfiMode06Test
 import uniffi.obd_ffi.FfiPollPriority
@@ -70,6 +80,7 @@ import uniffi.obd_ffi.FfiServiceRoutineKind
 import uniffi.obd_ffi.FfiServiceRoutineOutcome
 import uniffi.obd_ffi.FfiSimScenario
 import uniffi.obd_ffi.FfiTransport
+import uniffi.obd_ffi.FfiTransportMedium
 import uniffi.obd_ffi.FfiTunerProfileId
 import uniffi.obd_ffi.FfiVehicleDynamics
 import uniffi.obd_ffi.ObdEngineHandle
@@ -89,6 +100,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
     private var activeExternalTransport: ObdTransport? = null
     private var activeAdapterFactory: (() -> ObdTransport)? = null
     private var activeAdapterLabel: String? = null
+    private var activeTransportMedium: FfiTransportMedium = FfiTransportMedium.SIMULATOR
     private var activeSessionId: Long? = null
 
     private val _connectionStatus = MutableStateFlow(ConnectionStatus.DISCONNECTED)
@@ -183,6 +195,15 @@ class ObdCoreBridge(private val appContext: Context? = null) {
 
     private val _lastRoutineOutcome = MutableStateFlow<ServiceRoutineOutcomeUi?>(null)
     val lastRoutineOutcome: StateFlow<ServiceRoutineOutcomeUi?> = _lastRoutineOutcome.asStateFlow()
+
+    private val _flashPreflight = MutableStateFlow<FlashPreflightUi?>(null)
+    val flashPreflight: StateFlow<FlashPreflightUi?> = _flashPreflight.asStateFlow()
+
+    private val _stockBackup = MutableStateFlow<StockBackupUi?>(null)
+    val stockBackup: StateFlow<StockBackupUi?> = _stockBackup.asStateFlow()
+
+    private val _lastFlashOutcome = MutableStateFlow<FlashOutcomeUi?>(null)
+    val lastFlashOutcome: StateFlow<FlashOutcomeUi?> = _lastFlashOutcome.asStateFlow()
 
     val serviceRoutines: List<ServiceRoutineUi> = listOf(
         ServiceRoutineUi(
@@ -339,6 +360,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         _activeTransportName.value = initialTransport.name
         activeAdapterFactory = transportFactory
         activeAdapterLabel = initialTransport.name
+        activeTransportMedium = adapterConfig.kind.toTransportMedium()
 
         scope.launch {
             runCatching {
@@ -371,6 +393,7 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         _lastError.value = null
         _connectionStatus.value = ConnectionStatus.CONNECTING
         _activeTransportName.value = "Virtual ECU"
+        activeTransportMedium = FfiTransportMedium.SIMULATOR
 
         scope.launch {
             runCatching {
@@ -775,6 +798,9 @@ class ObdCoreBridge(private val appContext: Context? = null) {
             _mode06Tests.value = emptyList()
             _ecuIdentity.value = null
             _lastRoutineOutcome.value = null
+            _flashPreflight.value = null
+            _stockBackup.value = null
+            _lastFlashOutcome.value = null
             _supportedPidCount.value = 0
             _activeTransportName.value = "Not connected"
             _connectionStatus.value = ConnectionStatus.DISCONNECTED
@@ -954,6 +980,35 @@ class ObdCoreBridge(private val appContext: Context? = null) {
         message = message,
     )
 
+    private fun AdapterKind.toTransportMedium(): FfiTransportMedium = when (this) {
+        AdapterKind.SIMULATOR -> FfiTransportMedium.SIMULATOR
+        AdapterKind.USB -> FfiTransportMedium.USB_WIRED
+        AdapterKind.BT_CLASSIC -> FfiTransportMedium.BLUETOOTH_CLASSIC
+        AdapterKind.BLE -> FfiTransportMedium.BLE
+        AdapterKind.WIFI -> FfiTransportMedium.WIFI_TCP
+    }
+
+    private fun FfiFlashPreflightReport.toUi(): FlashPreflightUi = FlashPreflightUi(
+        canProceed = canProceed,
+        checks = checks.map { c ->
+            PreflightCheckUi(id = c.id, label = c.label, passed = c.passed, detail = c.detail)
+        },
+        blockingReasons = blockingReasons,
+    )
+
+    private fun FfiFlashAuditEntry.toUi(): FlashAuditUi = FlashAuditUi(
+        stage = stage,
+        message = message,
+    )
+
+    private fun FfiFlashOutcome.toUi(): FlashOutcomeUi = FlashOutcomeUi(
+        profileId = profileId,
+        bytesWritten = bytesWritten.toInt(),
+        blocksTransferred = blocksTransferred.toInt(),
+        checksumHex = String.format(java.util.Locale.US, "0x%08X", checksum.toLong() and 0xFFFFFFFFL),
+        auditLog = auditLog.map { it.toUi() },
+    )
+
     private fun FfiDtcReport.toUi(): DtcUi = DtcUi(
         code = code,
         group = when (status) {
@@ -1050,6 +1105,129 @@ class ObdCoreBridge(private val appContext: Context? = null) {
                 )
             }
             _lastRoutineOutcome.value = outcome
+        }
+    }
+
+    private fun resolveFlashTelemetry(simulateSafeBench: Boolean): Triple<Double, Double, Double> {
+        val isSim = _connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR
+        if (isSim && simulateSafeBench) {
+            return Triple(13.2, 0.0, 0.0)
+        }
+        val voltage = synchronized(latestPidValues) { latestPidValues[0x42] }
+            ?: _sensors.value.find { it.pid == 0x42 }?.value
+            ?: 0.0
+        val rpm = synchronized(latestPidValues) { latestPidValues[0x0C] }
+            ?: _sensors.value.find { it.pid == 0x0C }?.value
+            ?: 0.0
+        val speed = synchronized(latestPidValues) { latestPidValues[0x0D] }
+            ?: _sensors.value.find { it.pid == 0x0D }?.value
+            ?: 0.0
+        return Triple(voltage, rpm, speed)
+    }
+
+    fun refreshFlashPreflight(userAcknowledged: Boolean, simulateSafeBench: Boolean = false) {
+        val (voltage, rpm, speed) = resolveFlashTelemetry(simulateSafeBench)
+        val latencyMs = if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) 8u else 25u
+        _flashPreflight.value = engine.evaluateFlashPreflight(
+            medium = activeTransportMedium,
+            batteryVoltageV = voltage,
+            engineRpm = rpm,
+            vehicleSpeedKmh = speed,
+            linkLatencyMs = latencyMs,
+            linkErrorCount = 0u,
+            userAcknowledged = userAcknowledged,
+        ).toUi()
+    }
+
+    fun validateCalibrationImage(bytes: ByteArray): ImageValidationUi {
+        val v = engine.validateCalibrationImage(bytes)
+        return ImageValidationUi(
+            valid = v.valid,
+            expectedSize = v.expectedSize.toInt(),
+            checksumHex = String.format(java.util.Locale.US, "0x%08X", v.checksum.toLong() and 0xFFFFFFFFL),
+            detail = v.detail,
+        )
+    }
+
+    fun runStockBackup(
+        userAcknowledged: Boolean,
+        simulateSafeBench: Boolean = false,
+        onDone: (Result<StockBackupUi>) -> Unit = {},
+    ) {
+        scope.launch {
+            val (voltage, rpm, speed) = resolveFlashTelemetry(simulateSafeBench)
+            val latencyMs = if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) 8u else 25u
+            val result = runCatching {
+                val b = engine.backupStockRom(
+                    medium = activeTransportMedium,
+                    batteryVoltageV = voltage,
+                    engineRpm = rpm,
+                    vehicleSpeedKmh = speed,
+                    linkLatencyMs = latencyMs,
+                    linkErrorCount = 0u,
+                    userAcknowledged = userAcknowledged,
+                )
+                StockBackupUi(
+                    profileId = b.profileId,
+                    startAddressHex = String.format(java.util.Locale.US, "0x%08X", b.startAddress.toLong() and 0xFFFFFFFFL),
+                    sizeBytes = b.data.size,
+                    checksumHex = String.format(java.util.Locale.US, "0x%08X", b.checksum.toLong() and 0xFFFFFFFFL),
+                    data = b.data,
+                    auditLog = b.auditLog.map { it.toUi() },
+                )
+            }
+            result.getOrNull()?.let { _stockBackup.value = it }
+            withContext(Dispatchers.Main) { onDone(result) }
+        }
+    }
+
+    fun runCalibrationFlash(
+        image: ByteArray,
+        userAcknowledged: Boolean,
+        simulateSafeBench: Boolean = false,
+        onDone: (Result<FlashOutcomeUi>) -> Unit = {},
+    ) {
+        scope.launch {
+            val (voltage, rpm, speed) = resolveFlashTelemetry(simulateSafeBench)
+            val latencyMs = if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) 8u else 25u
+            val result = runCatching {
+                engine.flashCalibrationImage(
+                    image = image,
+                    medium = activeTransportMedium,
+                    batteryVoltageV = voltage,
+                    engineRpm = rpm,
+                    vehicleSpeedKmh = speed,
+                    linkLatencyMs = latencyMs,
+                    linkErrorCount = 0u,
+                    userAcknowledged = userAcknowledged,
+                ).toUi()
+            }
+            result.getOrNull()?.let { _lastFlashOutcome.value = it }
+            withContext(Dispatchers.Main) { onDone(result) }
+        }
+    }
+
+    fun runStockRecoveryRestore(
+        userAcknowledged: Boolean,
+        simulateSafeBench: Boolean = false,
+        onDone: (Result<FlashOutcomeUi>) -> Unit = {},
+    ) {
+        scope.launch {
+            val (voltage, rpm, speed) = resolveFlashTelemetry(simulateSafeBench)
+            val latencyMs = if (_connectionStatus.value == ConnectionStatus.CONNECTED_SIMULATOR) 8u else 25u
+            val result = runCatching {
+                engine.restoreStockBackup(
+                    medium = activeTransportMedium,
+                    batteryVoltageV = voltage,
+                    engineRpm = rpm,
+                    vehicleSpeedKmh = speed,
+                    linkLatencyMs = latencyMs,
+                    linkErrorCount = 0u,
+                    userAcknowledged = userAcknowledged,
+                ).toUi()
+            }
+            result.getOrNull()?.let { _lastFlashOutcome.value = it }
+            withContext(Dispatchers.Main) { onDone(result) }
         }
     }
 

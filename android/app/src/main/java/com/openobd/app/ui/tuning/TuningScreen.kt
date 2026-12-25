@@ -67,6 +67,7 @@ import kotlin.math.max
 fun TuningScreen(
     bridge: ObdCoreBridge,
     onClose: () -> Unit,
+    onOpenEcuFlash: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val status by bridge.connectionStatus.collectAsState()
@@ -529,6 +530,36 @@ fun TuningScreen(
                                     Text("Run")
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // 6. Opt-in ECU Flasher (Advanced) Entry Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "ECU Flasher (Advanced, Opt-In)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Hardware-qualified flashing with mandatory stock ROM backup, CRC-32 validation, recovery restore, and audit log.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = onOpenEcuFlash,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Open ECU Flasher")
                         }
                     }
                 }

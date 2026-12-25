@@ -32,6 +32,7 @@ import com.openobd.app.ui.guided.GuidedCheckScreen
 import com.openobd.app.ui.home.HomeScreen
 import com.openobd.app.ui.live.LiveDashboardScreen
 import com.openobd.app.ui.sessions.SessionsScreen
+import com.openobd.app.ui.tuning.EcuFlashScreen
 import com.openobd.app.ui.tuning.TuningScreen
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
@@ -47,6 +48,7 @@ fun AppNavHost(bridge: ObdCoreBridge) {
     var showSmartFinder by remember { mutableStateOf(false) }
     var showConnDiag by remember { mutableStateOf(false) }
     var showTuning by remember { mutableStateOf(false) }
+    var showEcuFlash by remember { mutableStateOf(false) }
     var activeGuidedCheckId by remember { mutableStateOf<String?>(null) }
     val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
 
@@ -55,8 +57,17 @@ fun AppNavHost(bridge: ObdCoreBridge) {
         return
     }
 
+    if (showEcuFlash) {
+        EcuFlashScreen(bridge = bridge, onClose = { showEcuFlash = false })
+        return
+    }
+
     if (showTuning) {
-        TuningScreen(bridge = bridge, onClose = { showTuning = false })
+        TuningScreen(
+            bridge = bridge,
+            onClose = { showTuning = false },
+            onOpenEcuFlash = { showEcuFlash = true },
+        )
         return
     }
 

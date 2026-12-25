@@ -15,11 +15,12 @@ use obd_elm327::{
     MAX_MODE01_BATCH_SIZE,
 };
 use obd_engine::{
-    all_tuner_profiles, apply_tuner_profile, evaluate_flash_preflight, export_tuner_csv,
-    AccelMetric, AccelRunResult, AdaptiveScheduler, DynoPoint, DynoPullSummary,
-    FlashPreflightInput, FlashPreflightReport, PerformanceTracker, PollPriority, Sample,
-    TelemetryRingBuffer, Transport, TransportError, TunerLogProfile, TunerProfileId,
-    VehicleDynamics, VirtualDyno,
+    all_tuner_profiles, apply_tuner_profile, crc32_ieee, evaluate_flash_preflight,
+    export_tuner_csv, AccelMetric, AccelRunResult, AdaptiveScheduler, DemoOpenEcuProfile,
+    DynoPoint, DynoPullSummary, EcuTargetProfile, FlashOutcome, FlashPreflightInput,
+    FlashPreflightReport, FlashStage, FlashTransferEngine, PerformanceTracker, PollPriority,
+    Sample, StockRomBackup, TelemetryRingBuffer, Transport, TransportError, TunerLogProfile,
+    TunerProfileId, VehicleDynamics, VirtualDyno,
 };
 use obd_protocol::{
     decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_mode06_results,
@@ -130,6 +131,7 @@ pub struct OpenObdCore {
     performance: PerformanceTracker,
     dyno: VirtualDyno,
     adapter_banner: String,
+    last_stock_backup: Option<StockRomBackup>,
     transport: Option<Box<dyn Transport>>,
     ring_capacity: usize,
 }
@@ -150,6 +152,7 @@ impl OpenObdCore {
             performance: PerformanceTracker::new(),
             dyno: VirtualDyno::new(VehicleDynamics::default()),
             adapter_banner: String::new(),
+            last_stock_backup: None,
             transport: None,
             ring_capacity: DEFAULT_RING_CAPACITY,
         }
@@ -195,7 +198,126 @@ impl OpenObdCore {
     pub fn disconnect(&mut self) {
         self.transport = None;
         self.adapter_banner.clear();
+        self.last_stock_backup = None;
         self.driver.set_state(ElmState::Disconnected);
+    }
+
+    pub fn validate_calibration_image(&self, image: &[u8]) -> (bool, usize, u32, String) {
+        let profile = DemoOpenEcuProfile;
+        let expected = profile.calibration_region().size_bytes as usize;
+        if image.len() != expected {
+            return (
+                false,
+                expected,
+                crc32_ieee(image),
+                format!(
+                    "Invalid size: got {} bytes, expected {expected} bytes.",
+                    image.len()
+                ),
+            );
+        }
+        let checksum_ok = profile.verify_checksum(image);
+        let crc = crc32_ieee(image);
+        let detail = if checksum_ok {
+            format!("Valid {expected}-byte calibration image (CRC32 0x{crc:08X}).")
+        } else {
+            format!("Checksum mismatch on {expected}-byte image (expected valid trailing CRC-32).")
+        };
+        (checksum_ok, expected, crc, detail)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn backup_stock_rom(
+        &mut self,
+        medium: TransportMedium,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+        vehicle_speed_kmh: f64,
+        link_latency_ms: u32,
+        link_error_count: u32,
+        user_acknowledged: bool,
+    ) -> Result<StockRomBackup, String> {
+        let preflight = self.evaluate_flash_preflight(
+            medium,
+            battery_voltage_v,
+            engine_rpm,
+            vehicle_speed_kmh,
+            link_latency_ms,
+            link_error_count,
+            user_acknowledged,
+        );
+        let transport = self
+            .transport
+            .as_deref_mut()
+            .ok_or_else(|| "not connected".to_string())?;
+        let backup =
+            FlashTransferEngine::backup_stock_rom(transport, &DemoOpenEcuProfile, &preflight)
+                .map_err(|e| e.to_string())?;
+        self.last_stock_backup = Some(backup.clone());
+        Ok(backup)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn flash_calibration_image(
+        &mut self,
+        image: &[u8],
+        medium: TransportMedium,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+        vehicle_speed_kmh: f64,
+        link_latency_ms: u32,
+        link_error_count: u32,
+        user_acknowledged: bool,
+    ) -> Result<FlashOutcome, String> {
+        let preflight = self.evaluate_flash_preflight(
+            medium,
+            battery_voltage_v,
+            engine_rpm,
+            vehicle_speed_kmh,
+            link_latency_ms,
+            link_error_count,
+            user_acknowledged,
+        );
+        let backup_clone = self.last_stock_backup.clone();
+        let transport = self
+            .transport
+            .as_deref_mut()
+            .ok_or_else(|| "not connected".to_string())?;
+        FlashTransferEngine::flash_calibration(
+            transport,
+            &DemoOpenEcuProfile,
+            &preflight,
+            backup_clone.as_ref(),
+            image,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_stock_backup(
+        &mut self,
+        medium: TransportMedium,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+        vehicle_speed_kmh: f64,
+        link_latency_ms: u32,
+        link_error_count: u32,
+        user_acknowledged: bool,
+    ) -> Result<FlashOutcome, String> {
+        let backup = self
+            .last_stock_backup
+            .clone()
+            .ok_or_else(|| "No stock ROM backup available to restore.".to_string())?;
+        self.flash_calibration_image(
+            &backup.data,
+            medium,
+            battery_voltage_v,
+            engine_rpm,
+            vehicle_speed_kmh,
+            link_latency_ms,
+            link_error_count,
+            user_acknowledged,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1224,6 +1346,70 @@ pub struct FfiFlashPreflightReport {
     pub blocking_reasons: Vec<String>,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiFlashAuditEntry {
+    pub stage: String,
+    pub message: String,
+}
+
+fn flash_stage_label(stage: FlashStage) -> &'static str {
+    match stage {
+        FlashStage::PreflightVerified => "Preflight Verified",
+        FlashStage::SessionChanged => "Session Changed",
+        FlashStage::SecurityUnlocked => "Security Unlocked",
+        FlashStage::ErasingRegion => "Erasing Region",
+        FlashStage::Transferring => "Transferring Data",
+        FlashStage::ExitTransfer => "Transfer Exit",
+        FlashStage::BackupCompleted => "Backup Completed",
+        FlashStage::EcuReset => "ECU Reset",
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiStockRomBackup {
+    pub profile_id: String,
+    pub start_address: u32,
+    pub data: Vec<u8>,
+    pub checksum: u32,
+    pub audit_log: Vec<FfiFlashAuditEntry>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiFlashOutcome {
+    pub profile_id: String,
+    pub bytes_written: u32,
+    pub blocks_transferred: u32,
+    pub checksum: u32,
+    pub audit_log: Vec<FfiFlashAuditEntry>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiImageValidation {
+    pub valid: bool,
+    pub expected_size: u32,
+    pub checksum: u32,
+    pub detail: String,
+}
+
+impl From<FlashOutcome> for FfiFlashOutcome {
+    fn from(o: FlashOutcome) -> Self {
+        Self {
+            profile_id: o.profile_id,
+            bytes_written: o.bytes_written as u32,
+            blocks_transferred: o.blocks_transferred as u32,
+            checksum: o.checksum,
+            audit_log: o
+                .audit_log
+                .into_iter()
+                .map(|a| FfiFlashAuditEntry {
+                    stage: flash_stage_label(a.stage).to_string(),
+                    message: a.message,
+                })
+                .collect(),
+        }
+    }
+}
+
 impl From<TunerLogProfile> for FfiTunerLogProfile {
     fn from(p: TunerLogProfile) -> Self {
         Self {
@@ -1658,6 +1844,117 @@ impl ObdEngineHandle {
             blocking_reasons: report.blocking_reasons,
         }
     }
+
+    pub fn validate_calibration_image(&self, image: Vec<u8>) -> FfiImageValidation {
+        let core = self.inner.lock().expect("engine mutex poisoned");
+        let (valid, expected_size, checksum, detail) = core.validate_calibration_image(&image);
+        FfiImageValidation {
+            valid,
+            expected_size: expected_size as u32,
+            checksum,
+            detail,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn backup_stock_rom(
+        &self,
+        medium: FfiTransportMedium,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+        vehicle_speed_kmh: f64,
+        link_latency_ms: u32,
+        link_error_count: u32,
+        user_acknowledged: bool,
+    ) -> Result<FfiStockRomBackup, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        let b = core
+            .backup_stock_rom(
+                medium.into(),
+                battery_voltage_v,
+                engine_rpm,
+                vehicle_speed_kmh,
+                link_latency_ms,
+                link_error_count,
+                user_acknowledged,
+            )
+            .map_err(FfiError::from)?;
+        Ok(FfiStockRomBackup {
+            profile_id: b.profile_id,
+            start_address: b.start_address,
+            data: b.data,
+            checksum: b.checksum,
+            audit_log: b
+                .audit_log
+                .into_iter()
+                .map(|a| FfiFlashAuditEntry {
+                    stage: flash_stage_label(a.stage).to_string(),
+                    message: a.message,
+                })
+                .collect(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn flash_calibration_image(
+        &self,
+        image: Vec<u8>,
+        medium: FfiTransportMedium,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+        vehicle_speed_kmh: f64,
+        link_latency_ms: u32,
+        link_error_count: u32,
+        user_acknowledged: bool,
+    ) -> Result<FfiFlashOutcome, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.flash_calibration_image(
+            &image,
+            medium.into(),
+            battery_voltage_v,
+            engine_rpm,
+            vehicle_speed_kmh,
+            link_latency_ms,
+            link_error_count,
+            user_acknowledged,
+        )
+        .map(FfiFlashOutcome::from)
+        .map_err(FfiError::from)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_stock_backup(
+        &self,
+        medium: FfiTransportMedium,
+        battery_voltage_v: f64,
+        engine_rpm: f64,
+        vehicle_speed_kmh: f64,
+        link_latency_ms: u32,
+        link_error_count: u32,
+        user_acknowledged: bool,
+    ) -> Result<FfiFlashOutcome, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.restore_stock_backup(
+            medium.into(),
+            battery_voltage_v,
+            engine_rpm,
+            vehicle_speed_kmh,
+            link_latency_ms,
+            link_error_count,
+            user_acknowledged,
+        )
+        .map(FfiFlashOutcome::from)
+        .map_err(FfiError::from)
+    }
 }
 
 #[cfg(test)]
@@ -2032,5 +2329,57 @@ mod tests {
         );
         assert!(ok.can_proceed);
         assert_eq!(ok.checks.len(), 6);
+    }
+
+    #[test]
+    fn ffi_backup_flash_and_restore_stock_recovery_flow() {
+        let handle = ObdEngineHandle::new();
+        handle
+            .connect_simulator_scenario(FfiSimScenario::HealthyCruise)
+            .unwrap();
+
+        // Flashing without a backup fails.
+        let mut tuned = vec![0x77u8; 512];
+        DemoOpenEcuProfile.fix_checksum(&mut tuned);
+        assert!(handle.validate_calibration_image(tuned.clone()).valid);
+        assert!(handle
+            .flash_calibration_image(
+                tuned.clone(),
+                FfiTransportMedium::Simulator,
+                13.2,
+                0.0,
+                0.0,
+                10,
+                0,
+                true
+            )
+            .is_err());
+
+        // Backup -> flash -> recovery restore.
+        let backup = handle
+            .backup_stock_rom(FfiTransportMedium::Simulator, 13.2, 0.0, 0.0, 10, 0, true)
+            .unwrap();
+        assert_eq!(backup.data.len(), 512);
+        assert!(!backup.audit_log.is_empty());
+
+        let flashed = handle
+            .flash_calibration_image(
+                tuned,
+                FfiTransportMedium::Simulator,
+                13.2,
+                0.0,
+                0.0,
+                10,
+                0,
+                true,
+            )
+            .unwrap();
+        assert_eq!(flashed.bytes_written, 512);
+        assert_eq!(flashed.blocks_transferred, 4);
+
+        let restored = handle
+            .restore_stock_backup(FfiTransportMedium::Simulator, 13.2, 0.0, 0.0, 10, 0, true)
+            .unwrap();
+        assert_eq!(restored.bytes_written, 512);
     }
 }

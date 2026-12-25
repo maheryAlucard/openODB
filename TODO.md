@@ -122,6 +122,6 @@ This roadmap tracks everything needed to take OpenOBD from the clean-room scaffo
 - [x] **Step 10.2 — UDS Flash Transfer State Machine & Backup Engine (`obd-protocol` + `obd-engine`)**:
   - Implement `0x34` RequestDownload, `0x35` RequestUpload (mandatory full stock ROM backup), `0x36` TransferData (block sequence & retry), and `0x37` RequestTransferExit
   - Define pluggable `EcuTargetProfile` trait (memory map, sector erase routines, checksum verification/correction, seed-key plugin interface)
-- [ ] **Step 10.3 — First Supported Open-Source ECU Target & Flash UI (Opt-In)**:
+- [x] **Step 10.3 — First Supported Open-Source ECU Target & Flash UI (Opt-In)**:
   - Add support for one well-documented open-source ECU family (user-supplied verified `.bin` files only; no blind auto-generated maps)
   - Build guarded ECU Flash UI with mandatory stock backup, step-by-step progress, interrupted-transfer recovery mode, and flash audit logging

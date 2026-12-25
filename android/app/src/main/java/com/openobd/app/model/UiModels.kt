@@ -234,3 +234,45 @@ data class ServiceRoutineOutcomeUi(
     val succeeded: Boolean,
     val message: String,
 )
+
+data class PreflightCheckUi(
+    val id: String,
+    val label: String,
+    val passed: Boolean,
+    val detail: String,
+)
+
+data class FlashPreflightUi(
+    val canProceed: Boolean,
+    val checks: List<PreflightCheckUi>,
+    val blockingReasons: List<String>,
+)
+
+data class FlashAuditUi(
+    val stage: String,
+    val message: String,
+)
+
+data class StockBackupUi(
+    val profileId: String,
+    val startAddressHex: String,
+    val sizeBytes: Int,
+    val checksumHex: String,
+    val data: ByteArray,
+    val auditLog: List<FlashAuditUi>,
+)
+
+data class ImageValidationUi(
+    val valid: Boolean,
+    val expectedSize: Int,
+    val checksumHex: String,
+    val detail: String,
+)
+
+data class FlashOutcomeUi(
+    val profileId: String,
+    val bytesWritten: Int,
+    val blocksTransferred: Int,
+    val checksumHex: String,
+    val auditLog: List<FlashAuditUi>,
+)
