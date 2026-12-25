@@ -7,11 +7,12 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use obd_catalog::{all_guided_checks, find_dtc, find_pid, DtcSeverity};
-use obd_elm327::{Elm327Driver, ElmState, MAX_MODE01_BATCH_SIZE};
+use obd_elm327::{Elm327Driver, ElmError, ElmState, MAX_MODE01_BATCH_SIZE};
 use obd_engine::{AdaptiveScheduler, PollPriority, Sample, TelemetryRingBuffer, Transport};
 use obd_protocol::{
-    decode_dtcs, decode_mode01_stream, decode_readiness_status, decode_supported_pids, decode_vin,
-    extract_iso_tp_payload, DtcStatus, PidValue, ReadinessStatus,
+    decode_dtcs, decode_mode01_stream, decode_mode02_pid, decode_readiness_status,
+    decode_supported_pids, decode_vin, extract_iso_tp_payload, DtcStatus, PidValue,
+    ReadinessStatus,
 };
 use obd_search::{SearchHit, SearchKind, SmartFinder};
 use obd_sim::{SimScenario, VirtualEcuTransport};
@@ -39,6 +40,14 @@ pub struct DtcReport {
     pub likely_causes: Vec<String>,
     pub severity: DtcSeverity,
     pub related_pids: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FreezeFrameSnapshot {
+    pub dtc_code: String,
+    pub coolant_temp_c: Option<f64>,
+    pub rpm: Option<f64>,
+    pub speed_kmh: Option<f64>,
 }
 
 pub struct OpenObdCore {
@@ -126,24 +135,54 @@ impl OpenObdCore {
     }
 
     /// Polls one prioritized batch of due Mode 01 PIDs and appends readings to ring buffers.
+    ///
+    /// Automatically disables batching and retries PIDs individually if a clone ELM327 adapter
+    /// rejects a multi-PID CAN request.
     pub fn poll_once(&mut self, now_ms: u64) -> Result<Vec<LiveReading>, String> {
         let batch = self.scheduler.next_due_batch(now_ms, MAX_MODE01_BATCH_SIZE);
         if batch.is_empty() {
             return Ok(Vec::new());
         }
-        let cmd = self.driver.build_pid_request(&batch);
+
+        let use_batch = batch.len() > 1 && self.driver.capabilities().supports_batching;
+        if use_batch {
+            match self.poll_pids(&batch, now_ms) {
+                Ok(readings) => {
+                    self.scheduler.mark_polled(&batch, now_ms);
+                    return Ok(readings);
+                }
+                Err(ElmError::NoData) | Err(ElmError::InvalidResponse(_)) => {
+                    // Cheap clone ELM327 adapters often reject batched Mode 01 queries.
+                    self.driver.disable_batching();
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+
+        let mut readings = Vec::new();
+        for &pid in &batch {
+            if let Ok(mut single) = self.poll_pids(&[pid], now_ms) {
+                readings.append(&mut single);
+            }
+        }
+        self.scheduler.mark_polled(&batch, now_ms);
+        Ok(readings)
+    }
+
+    fn poll_pids(&mut self, pids: &[u8], now_ms: u64) -> Result<Vec<LiveReading>, ElmError> {
+        let cmd = self.driver.build_pid_request(pids);
         let raw = self
             .transport
             .as_mut()
-            .ok_or_else(|| "not connected".to_string())?
+            .ok_or_else(|| ElmError::InvalidResponse("not connected".to_string()))?
             .send_command(&cmd)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
 
-        let lines = self.driver.parse_response(&raw).map_err(|e| e.to_string())?;
-        let payload = extract_iso_tp_payload(&lines).map_err(|e| e.to_string())?;
-        let decoded = decode_mode01_stream(&payload).map_err(|e| e.to_string())?;
-
-        self.scheduler.mark_polled(&batch, now_ms);
+        let lines = self.driver.parse_response(&raw)?;
+        let payload = extract_iso_tp_payload(&lines)
+            .map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
+        let decoded = decode_mode01_stream(&payload)
+            .map_err(|e| ElmError::InvalidResponse(e.to_string()))?;
 
         let mut readings = Vec::with_capacity(decoded.len());
         for (pid, value, unit) in decoded {
@@ -244,6 +283,54 @@ impl OpenObdCore {
             return Err("invalid Mode 01 PID 01 readiness response".to_string());
         }
         decode_readiness_status(&payload[2..6]).map_err(|e| e.to_string())
+    }
+
+    /// Queries Mode `02` freeze-frame snapshot for frame `00` (triggering DTC, coolant, RPM, speed).
+    pub fn read_freeze_frame(&mut self) -> Result<Option<FreezeFrameSnapshot>, String> {
+        let dtc_val = self.query_mode02_pid(0x02)?;
+        let dtc_code = match dtc_val {
+            Some(PidValue::Text(code)) if code != "NONE" => code,
+            _ => return Ok(None),
+        };
+        let coolant_temp_c = match self.query_mode02_pid(0x05)? {
+            Some(PidValue::Number(v)) => Some(v),
+            _ => None,
+        };
+        let rpm = match self.query_mode02_pid(0x0C)? {
+            Some(PidValue::Number(v)) => Some(v),
+            _ => None,
+        };
+        let speed_kmh = match self.query_mode02_pid(0x0D)? {
+            Some(PidValue::Number(v)) => Some(v),
+            _ => None,
+        };
+
+        Ok(Some(FreezeFrameSnapshot {
+            dtc_code,
+            coolant_temp_c,
+            rpm,
+            speed_kmh,
+        }))
+    }
+
+    fn query_mode02_pid(&mut self, pid: u8) -> Result<Option<PidValue>, String> {
+        let cmd = format!("02{pid:02X}00");
+        let raw = self
+            .transport
+            .as_mut()
+            .ok_or_else(|| "not connected".to_string())?
+            .send_command(&cmd)
+            .map_err(|e| e.to_string())?;
+        let lines = match self.driver.parse_response(&raw) {
+            Ok(l) => l,
+            Err(_) => return Ok(None),
+        };
+        let payload = extract_iso_tp_payload(&lines).map_err(|e| e.to_string())?;
+        if payload.len() < 4 || payload[0] != 0x42 || payload[1] != pid {
+            return Ok(None);
+        }
+        let (val, _) = decode_mode02_pid(pid, &payload[3..]).map_err(|e| e.to_string())?;
+        Ok(Some(val))
     }
 
     /// Scans Mode 03 (Active), Mode 07 (Pending), and Mode 0A (Permanent) DTCs enriched with catalog metadata.
@@ -505,6 +592,14 @@ pub struct FfiReadinessStatus {
     pub monitors: Vec<FfiMonitorStatus>,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiFreezeFrame {
+    pub dtc_code: String,
+    pub coolant_temp_c: Option<f64>,
+    pub rpm: Option<f64>,
+    pub speed_kmh: Option<f64>,
+}
+
 /// Thread-safe handle exported over UniFFI to Kotlin / Swift.
 #[derive(uniffi::Object)]
 pub struct ObdEngineHandle {
@@ -691,6 +786,23 @@ impl ObdEngineHandle {
             .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
         core.clear_dtcs().map_err(FfiError::from)
     }
+
+    pub fn read_freeze_frame(&self) -> Result<Option<FfiFreezeFrame>, FfiError> {
+        let mut core = self
+            .inner
+            .lock()
+            .map_err(|_| FfiError::from("engine mutex poisoned".to_string()))?;
+        core.read_freeze_frame()
+            .map(|opt| {
+                opt.map(|ff| FfiFreezeFrame {
+                    dtc_code: ff.dtc_code,
+                    coolant_temp_c: ff.coolant_temp_c,
+                    rpm: ff.rpm,
+                    speed_kmh: ff.speed_kmh,
+                })
+            })
+            .map_err(FfiError::from)
+    }
 }
 
 #[cfg(test)]
@@ -785,5 +897,49 @@ mod tests {
         assert!(!healthy.mil_on);
         assert_eq!(healthy.dtc_count, 0);
         assert_eq!(healthy.ready_count, healthy.supported_count);
+        assert!(handle.read_freeze_frame().unwrap().is_none());
+    }
+
+    #[test]
+    fn ffi_reads_freeze_frame_for_overheating_scenario() {
+        let handle = ObdEngineHandle::new();
+        handle
+            .connect_simulator_scenario(FfiSimScenario::Overheating)
+            .unwrap();
+        let ff = handle.read_freeze_frame().unwrap().expect("freeze frame expected");
+        assert_eq!(ff.dtc_code, "P0217");
+        assert!(ff.coolant_temp_c.unwrap() >= 110.0);
+        assert!(ff.rpm.is_some());
+        assert!(ff.speed_kmh.is_some());
+    }
+
+    struct SinglePidOnlyClone {
+        inner: VirtualEcuTransport,
+    }
+
+    impl Transport for SinglePidOnlyClone {
+        fn send_command(&mut self, cmd: &str) -> Result<String, obd_engine::TransportError> {
+            // Simulate a clone adapter that rejects batched Mode 01 requests (> 4 hex chars).
+            if cmd.starts_with("01") && cmd.len() > 4 {
+                return Ok("NO DATA\r>".to_string());
+            }
+            self.inner.send_command(cmd)
+        }
+    }
+
+    #[test]
+    fn poll_once_falls_back_to_single_pid_on_clone_adapter() {
+        let mut core = OpenObdCore::new();
+        core.connect_transport(Box::new(SinglePidOnlyClone {
+            inner: VirtualEcuTransport::new(),
+        }))
+        .unwrap();
+        assert!(core.driver.capabilities().supports_batching);
+
+        core.subscribe_pid(0x0C, PollPriority::Fast);
+        core.subscribe_pid(0x0D, PollPriority::Fast);
+        let readings = core.poll_once(0).unwrap();
+        assert_eq!(readings.len(), 2);
+        assert!(!core.driver.capabilities().supports_batching);
     }
 }
